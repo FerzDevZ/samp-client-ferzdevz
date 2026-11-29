@@ -213,6 +213,73 @@ Audio guard: disabled
 kesalahan: sisa game tetap jalan, hanya radio dan suara senjata ped yang hilang.
 Baris yang sama muncul pada instalasi `full` dengan `[client] audio = 0`.
 
+### Profile: samp-lite
+
+`samp-lite` adalah profil data untuk SA-MP di Android, dibangun dari tree penuh
+oleh `bin/cache-profile.py`. Profil ini melangkah lebih jauh dari `lite`: selain
+`audio/` ia membuang encoding database tekstur yang tidak pernah dibaca perangkat
+ini dan arsip cutscene. Semua ukuran di bawah diukur pada tree 922,8 MB, bukan
+perkiraan.
+
+| Yang dibuang | Ukuran | Alasan | Risiko kalau ternyata dibutuhkan |
+|---|---|---|---|
+| `audio/` (seluruh direktori) | 157,5 MB | klien berjalan dengan audio dimatikan di perangkat ini | tanpa radio dan tanpa sampel senjata/ambience; log menulis `Audio guard: disabled` |
+| `*.unc.*` encoding texdb | 31,6 MB (semuanya di `texdb/samp/`) | encoding mentah, tidak pernah diminta selama ETC ada | build yang meminta `DF_Default` tanpa ETC tidak punya fallback: tekstur hilang |
+| `*.dxt.*` encoding texdb | 21,1 MB (semuanya di `texdb/samp/`) | DXT jalur desktop, GPU perangkat ini memakai ETC | sama seperti di atas; tooling yang mengharapkan DXT tidak menemukan apa pun |
+| `anim/cuts.img` | 15,3 MB | data cutscene saja; tidak ada jalur misi di klien ini yang memutarnya | cutscene tidak akan tampil, sisa permainan tidak terpengaruh |
+| `GTASAMP10.b`, `gta_sa.set`, `Adjustable.cfg`, `gtasatelem.set`, `CINFO.BIN` | — | save dan setting milik satu perangkat; cache bersama tidak boleh membawa state satu HP | save, keybind dan setting tampilan yang sudah ada hilang |
+
+Yang disimpan per database: `*.etc.*` untuk `samp`, `gta3`, `gta_int`, `mobile`
+dan `txd`; `*.pvr.*` untuk `player` dan `menu`. Ini bukan selera: `game.cpp`
+meminta `DF_PVR` untuk dua database terakhir dan `DF_Default` (ETC di perangkat
+ini) untuk sisanya, lihat tabel di bagian *Database tekstur (`texdb/`)*. Membuang
+encoding yang diminta di dua database itu justru yang membuat tekstur ped dan
+menu lenyap.
+
+Jadi setiap database menyimpan satu encoding dan kehilangan saudara-saudaranya,
+termasuk `.tmb`-nya: `.tmb` yang bertahan tanpa `.dat` di belakangnya itulah yang
+membuat probe kehadiran (`game.cpp:741`) lolos lalu load setelahnya gagal.
+
+Membangunnya:
+
+```bash
+python3 bin/cache-profile.py --src /path/to/tree --out cache --profile samp-lite
+python3 bin/cache-profile.py --src /path/to/tree --out cache --profile samp-lite --dry-run
+```
+
+`--dry-run` mencetak apa yang akan dibuang beserta ukurannya dan tidak menulis
+apa pun; jalankan dulu pada tree yang tidak biasa. Hasilnya mendarat di
+`cache/samp-lite/`, dengan `manifest-samp-lite.json` di sebelahnya.
+
+Verifikasi hasilnya dengan varian `lite`, karena profil ini memang tanpa `audio/`:
+
+```bash
+python3 bin/data-check.py --root cache/samp-lite --variant lite
+```
+
+Jangan dipangkas, sebesar apa pun kelihatannya. Tanda `—` berarti file itu
+disimpan tanpa pengukuran terpisah:
+
+| File | Ukuran | Kenapa harus tetap ada |
+|---|---|---|
+| `models/gta3.img` | 270,4 MB | arsip map, kendaraan dan properti; tanpa ini tidak ada yang dirender |
+| `texdb/gta3/gta3.etc.dat` | 177,1 MB | database ETC yang benar-benar dibaca renderer untuk `gta3` |
+| `models/gta_int.img` | — | model interior |
+| `models/samp.img` | — | objek dan skin kustom SA-MP |
+| `models/player.img` | — | model ped dan pakaian CJ |
+| `models/SAMPCOL.img` | — | collision objek SA-MP; tanpanya objek bisa ditembus |
+| `anim/anim.img` | — | seluruh animasi ped, termasuk berjalan |
+| `data/` | — | handling, weapon, vehicle dan IPL yang di-parse saat boot |
+| `Text/` | — | string GXT; tanpa ini UI menampilkan teks kosong |
+| `Textures/` | — | tekstur lepas yang dipakai sebagai fallback |
+| `fonts/` | — | atlas font untuk semua teks |
+| `SAMP/` | — | setting dan aset milik klien sendiri |
+
+Nama variannya penting: `samp-lite` bukan `lite`. `bin/build-cache.sh` membangun
+`lite` hanya dengan membuang `audio/` dan `movies/`; `samp-lite` juga membuang
+encoding texdb ganda dan `anim/cuts.img`, dan direktorinya `<out>/samp-lite/`,
+bukan `<out>/lite/`.
+
 ## Manifest
 
 Setiap build menulis `manifest-full.json` dan `manifest-lite.json`:

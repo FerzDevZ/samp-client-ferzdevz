@@ -210,6 +210,71 @@ Audio guard: disabled
 the rest of the game runs, only radio and ped weapon sounds are gone. The same
 line appears on a `full` install where `[client] audio = 0`.
 
+### Profile: samp-lite
+
+`samp-lite` is the data profile for SA-MP on Android, built from a full tree by
+`bin/cache-profile.py`. It goes further than `lite`: besides `audio/` it drops the
+texture-database encodings this device never decodes and the cutscene archive.
+Every size below was measured on a 922.8 MB tree, not estimated.
+
+| Removed | Size | Why | Risk if you need it |
+|---|---|---|---|
+| `audio/` (the whole directory) | 157.5 MB | the client runs with audio disabled on this device | no radio and no weapon/ambience samples; the log prints `Audio guard: disabled` |
+| `*.unc.*` texdb encoding | 31.6 MB (all of it under `texdb/samp/`) | raw encoding, never requested while ETC is present | a build asking for `DF_Default` with no ETC has no fallback: textures go missing |
+| `*.dxt.*` texdb encoding | 21.1 MB (all of it under `texdb/samp/`) | DXT is the desktop path; this GPU asks for ETC | same as above; tooling that expects DXT finds nothing |
+| `anim/cuts.img` | 15.3 MB | cutscene data only; no mission path in this client plays them | cutscenes do not play, the rest of the game is unaffected |
+| `GTASAMP10.b`, `gta_sa.set`, `Adjustable.cfg`, `gtasatelem.set`, `CINFO.BIN` | — | per-device saves and settings; a shared cache must not carry one phone's state | existing saves, keybinds and display settings are gone |
+
+Kept per database: `*.etc.*` for `samp`, `gta3`, `gta_int`, `mobile` and `txd`;
+`*.pvr.*` for `player` and `menu`. That is not a preference: `game.cpp` requests
+`DF_PVR` for those last two and `DF_Default` (ETC on this device) for the rest,
+see the table under *Texture databases (`texdb/`)*. Keep the wrong encoding in
+those two and ped and menu textures disappear.
+
+Each database therefore keeps one encoding and loses its siblings, `.tmb`
+included: a surviving `.tmb` with no `.dat` behind it is what makes the presence
+probe (`game.cpp:741`) pass and the load that follows fail.
+
+Build it:
+
+```bash
+python3 bin/cache-profile.py --src /path/to/tree --out cache --profile samp-lite
+python3 bin/cache-profile.py --src /path/to/tree --out cache --profile samp-lite --dry-run
+```
+
+`--dry-run` prints what it would remove and how much, and writes nothing; run it
+first on an unusual tree. The result lands in `cache/samp-lite/`, with
+`manifest-samp-lite.json` beside it.
+
+Verify the result with the `lite` variant, because the profile has no `audio/`:
+
+```bash
+python3 bin/data-check.py --root cache/samp-lite --variant lite
+```
+
+Do not prune these, however large they look. A dash means the file is kept
+without a separate measurement:
+
+| File | Size | Why it stays |
+|---|---|---|
+| `models/gta3.img` | 270.4 MB | the map, vehicle and prop archive; nothing in the world renders without it |
+| `texdb/gta3/gta3.etc.dat` | 177.1 MB | the ETC database the renderer actually reads for `gta3` |
+| `models/gta_int.img` | — | interior models |
+| `models/samp.img` | — | SA-MP custom objects and skins |
+| `models/player.img` | — | ped models and CJ clothing |
+| `models/SAMPCOL.img` | — | collision for SA-MP objects; without it they are walk-through |
+| `anim/anim.img` | — | every ped animation, walking included |
+| `data/` | — | handling, weapon, vehicle and IPL data parsed at boot |
+| `Text/` | — | GXT strings; the UI shows empty text without them |
+| `Textures/` | — | loose textures used as the fallback |
+| `fonts/` | — | font atlas for all text |
+| `SAMP/` | — | the client's own settings and assets |
+
+The variant name matters: `samp-lite` is not `lite`. `bin/build-cache.sh` builds
+`lite` by removing `audio/` and `movies/` only; `samp-lite` also drops the
+duplicate texdb encodings and `anim/cuts.img`, and its directory is
+`<out>/samp-lite/`, not `<out>/lite/`.
+
 ## Manifests
 
 Every build writes `manifest-full.json` and `manifest-lite.json`:

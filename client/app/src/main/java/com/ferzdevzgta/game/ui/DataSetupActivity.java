@@ -5,6 +5,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.util.Log;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -18,12 +19,14 @@ import androidx.core.content.FileProvider;
 import com.ferzdevzgta.game.R;
 import com.ferzdevzgta.game.data.CacheDownloader;
 import com.ferzdevzgta.game.data.CacheManifest;
+import com.ferzdevzgta.game.data.DataEndpoint;
 import com.ferzdevzgta.game.servers.GameConfig;
 import com.ferzdevzgta.game.servers.ServerEndpoint;
-import com.ferzdevzgta.game.settings.IniFile;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -48,8 +51,11 @@ public class DataSetupActivity extends AppCompatActivity {
     private final AtomicBoolean busy = new AtomicBoolean(false);
 
     private String variant = "full";
+    /** Last endpoint read from settings.ini, or {@link DataEndpoint#DEFAULT}. Display only. */
+    private volatile String endpoint = DataEndpoint.DEFAULT;
     private TextView statusText;
     private TextView detail;
+    private TextView sourceText;
     private LinearLayout pillSlot;
     private ProgressBar progress;
     private Button syncButton;
@@ -61,8 +67,10 @@ public class DataSetupActivity extends AppCompatActivity {
         Ui.paintWindow(this);
         setContentView(buildUi());
         Ui.applyInsets(this, findViewById(android.R.id.content));
+        // Same single-thread executor as verifyOnly, so the default endpoint is on disk before the
+        // first manifest fetch looks at settings.ini.
+        worker.execute(this::recordEndpoint);
         chooseVariant("full");
-        verifyOnly();
     }
 
     private ScrollView buildUi() {
@@ -104,6 +112,11 @@ public class DataSetupActivity extends AppCompatActivity {
         statusCard.addView(progress);
         detail = Ui.mono(this, "");
         statusCard.addView(detail);
+        // Where the data comes from. Shown as the URL itself so it reads the same in both locales.
+        Ui.gap(this, statusCard, 6);
+        sourceText = Ui.mono(this, "");
+        sourceText.setAlpha(0.75f);
+        statusCard.addView(sourceText);
         root.addView(statusCard, Ui.fill());
 
         // Primary action
@@ -173,6 +186,7 @@ public class DataSetupActivity extends AppCompatActivity {
 
     private void chooseVariant(String v) {
         variant = v;
+        refreshSource();
         verifyOnly();
     }
 
@@ -180,28 +194,87 @@ public class DataSetupActivity extends AppCompatActivity {
         return new File(GTA, "manifest-" + variant + ".json");
     }
 
-    private String endpoint() {
-        try {
-            File ini = new File(GTA, "SAMP/settings.ini");
-            if (ini.isFile()) {
-                String url = IniFile.read(ini).get("download", "url", "");
-                if (url != null && url.startsWith("http")) {
-                    return url;
-                }
-            }
-        } catch (IOException ignored) {
-            // fall through to the message below
-        }
-        return null;
+    private File settingsIni() {
+        return new File(GTA, "SAMP/settings.ini");
     }
 
-    private CacheManifest readManifest() throws IOException {
-        File f = manifestFile();
-        if (!f.isFile()) {
-            throw new IOException(getString(R.string.data_error_no_manifest, f.getPath()));
+    /**
+     * Stores the default endpoint in settings.ini the first time the screen runs, so the native
+     * client and every tool that reads that file see the same address the downloader used.
+     * Worker thread; a failure only means the value stays in memory for this session.
+     */
+    private void recordEndpoint() {
+        File ini = settingsIni();
+        try {
+            if (DataEndpoint.readFrom(ini) == null) {
+                DataEndpoint.writeTo(ini, DataEndpoint.DEFAULT);
+            }
+        } catch (IOException | IllegalArgumentException failure) {
+            Log.w(TAG, "cannot store [download] url: " + failure.getMessage());
         }
-        byte[] raw = java.nio.file.Files.readAllBytes(f.toPath());
-        return CacheManifest.parse(new String(raw, java.nio.charset.StandardCharsets.UTF_8));
+        endpoint = endpointOnDisk();
+        ui.post(this::refreshSource);
+    }
+
+    /**
+     * The endpoint to download from: the {@code [download] url} override when it is usable, the
+     * shipped default otherwise. Never null and never throws, so the screen always has an address
+     * to show. Worker thread — it reads settings.ini.
+     */
+    private String endpointOnDisk() {
+        String stored = DataEndpoint.readFrom(settingsIni());
+        if (stored != null) {
+            try {
+                return DataEndpoint.normalize(stored);
+            } catch (IllegalArgumentException unusable) {
+                Log.w(TAG, "ignoring [download] url: " + unusable.getMessage());
+            }
+        }
+        return DataEndpoint.DEFAULT;
+    }
+
+    /** Footer line under the status: the directory the next file is fetched from. */
+    private void refreshSource() {
+        if (sourceText == null) {
+            return;
+        }
+        String shown;
+        try {
+            shown = DataEndpoint.baseUrl(endpoint, variant);
+        } catch (IllegalArgumentException unusable) {
+            shown = DataEndpoint.DEFAULT;
+        }
+        sourceText.setText(shown);
+    }
+
+    /**
+     * The manifest for the current variant, from disk when it is there and from the endpoint when
+     * it is not. A file that does not parse is replaced once, so a truncated copy heals itself
+     * instead of blocking the screen until the user deletes it by hand.
+     */
+    private CacheManifest readManifest() throws IOException {
+        endpoint = endpointOnDisk();
+        ui.post(this::refreshSource);
+        File f = manifestFile();
+        if (!f.isFile() || f.length() == 0) {
+            DataEndpoint.fetchManifest(endpoint, variant, f);
+        }
+        try {
+            return parseManifest(f);
+        } catch (IllegalArgumentException broken) {
+            DataEndpoint.fetchManifest(endpoint, variant, f);
+            try {
+                return parseManifest(f);
+            } catch (IllegalArgumentException stillBroken) {
+                throw new IOException(DataEndpoint.manifestUrl(endpoint, variant)
+                        + " is not a valid manifest: " + stillBroken.getMessage(), stillBroken);
+            }
+        }
+    }
+
+    private static CacheManifest parseManifest(File f) throws IOException {
+        byte[] raw = Files.readAllBytes(f.toPath());
+        return CacheManifest.parse(new String(raw, StandardCharsets.UTF_8));
     }
 
     private void verifyOnly() {
@@ -235,7 +308,8 @@ public class DataSetupActivity extends AppCompatActivity {
                 });
             } catch (Exception ex) {
                 ui.post(() -> {
-                    setStatus(getString(R.string.data_status_no_manifest), Ui.ERR, Ui.ERR, 0);
+                    // The message names the manifest URL and the HTTP status; never a stacktrace.
+                    setStatus(getString(R.string.data_status_failed), Ui.ERR, Ui.ERR, 0);
                     setDetail(ex.getMessage() == null ? ex.toString() : ex.getMessage());
                     syncButton.setEnabled(true);
                 });
@@ -249,11 +323,15 @@ public class DataSetupActivity extends AppCompatActivity {
         }
         syncButton.setEnabled(false);
         setDetail("");
-        final String base = endpoint();
         setStatus(getString(R.string.data_status_prepare), Ui.MUTED, Ui.MUTED, 0);
 
         worker.execute(() -> {
             try {
+                // Read the override once, on this thread, so a change made in settings.ini while
+                // the app was open is picked up on the next Sync instead of after a restart.
+                endpoint = endpointOnDisk();
+                final String base = endpoint;
+                ui.post(this::refreshSource);
                 CacheManifest m = readManifest();
                 File root = new File(GTA);
                 java.util.List<String> missing = m.verify(root);
@@ -265,15 +343,8 @@ public class DataSetupActivity extends AppCompatActivity {
                     });
                     return;
                 }
-                if (base == null) {
-                    ui.post(() -> {
-                        setStatus(getString(R.string.data_error_no_endpoint), Ui.ERR, Ui.ERR, 0);
-                        setDetail(getString(R.string.data_error_endpoint_hint));
-                        done();
-                    });
-                    return;
-                }
-                CacheDownloader downloader = new CacheDownloader(base, m, root, Thread::sleep);
+                CacheDownloader downloader = new CacheDownloader(
+                        DataEndpoint.baseUrl(base, variant), m, root, Thread::sleep);
                 CacheDownloader.Result result = downloader.sync(new ProgressUi());
                 java.util.List<String> after = m.verify(root);
                 ui.post(() -> {

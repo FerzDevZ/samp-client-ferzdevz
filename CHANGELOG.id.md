@@ -2,6 +2,36 @@
 
 Versi Inggris: [CHANGELOG.md](CHANGELOG.md).
 
+## 0.5.2
+
+Klien sekarang bisa mengunduh datanya sendiri, dan paket lite lebih kecil dari data game asli.
+
+### Data dari server, bukan salin manual
+
+- `DataEndpoint` (baru) menyimpan mirror default `http://100.89.100.22:8000/`, menormalkan URL,
+  dan menyusun `<endpoint>manifest-<variant>.json` serta `<endpoint><variant>/`. Bisa diganti
+  lewat `[download] url` di `GTA/SAMP/settings.ini`; nilainya ditulis sekali agar semua tool
+  melihat endpoint yang sama.
+- Layar Data mengunduh manifest lewat jaringan kalau manifest lokal tidak ada, kosong, atau
+  tidak bisa diparse, lalu menampilkan endpoint aktif di bawah baris status. Unduhan melanjutkan
+  dari posisi terakhir, memeriksa SHA-256 per file, dan menghapus file yang hash-nya tidak cocok.
+- `network_security_config.xml` mengizinkan cleartext hanya untuk mirror default dan tailnet;
+  host `http://` lain tetap ditolak.
+
+### samp-lite
+
+- `bin/cache-profile.py` membangun pohon terpangkas dengan tabel aturan yang menyebut alasan tiap
+  aturan: membuang `audio/` (157,5 MiB), encoding tekstur ganda (`*.unc.*`, `*.dxt.*`, 54,9 MiB),
+  `samp.pvr.*` (13,3 MiB) dan `menu.etc.*` (7,7 MiB) karena klien meminta etc dan pvr, `anim/cuts.img`
+  (15,3 MiB), serta lima file save/konfigurasi lokal. 923 MiB → 673 MiB, 27% lebih kecil,
+  256 file, manifest terverifikasi byte demi byte.
+- `bin/serve-data.sh` memvalidasi cache terhadap manifest sebelum listen dan mencetak endpoint
+  yang harus dipakai klien.
+- `bin/data-check.py` sekarang memahami layout port ini: `servers.txt` dan `settings.ini` dibuat
+  saat runtime, `gta3.img` boleh di `texdb/`, `main.scm` disediakan `SAMP/main.scm`,
+  `texdb/cutscene` opsional, dan dua arsip yang disebut gta.dat tapi tidak pernah dikirim port
+  ini dicatat sebagai catatan, bukan kegagalan.
+
 ## 0.5.1
 
 Crash kedua di layar loading, dan tool yang menjelaskan sebabnya sebelum kamu menjalankan klien.

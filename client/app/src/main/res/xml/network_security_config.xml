@@ -6,6 +6,11 @@
   visible IOException on the Sync screen instead of a silent plaintext download of game data.
   Not affected: the SA-MP server connection (UDP/RakNet) and in-game radio (BASS opens its own
   sockets in native code, which this policy does not govern).
+
+  The hosts below are the exception, not a general opening: the default data mirror is a plain
+  HTTP host on a private tailnet (100.89.100.22:8000), and a phone that has never installed the
+  data has no way to reach it over TLS. Everything else, including any other http:// mirror a
+  user pins by hand, is still refused.
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">
@@ -13,4 +18,11 @@
             <certificates src="system" />
         </trust-anchors>
     </base-config>
+
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">100.89.100.22</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="true">ts.net</domain>
+    </domain-config>
 </network-security-config>

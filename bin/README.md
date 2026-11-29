@@ -16,6 +16,7 @@ true turns out not to be.
 | `guide-check.py` | prove the offline guide calls only the three bridge methods in `WebPanelActivity`, loads no remote asset and carries both language tables | `--page`, `--bridge` |
 | `patch-termux.sh` | same job on a phone: `zip -0`, `apksigner --lib-page-alignment`, no SDK binaries | it is the input |
 | `serve-apk.sh` | stages the newest APK and serves it over HTTP, printing the Tailscale and LAN URLs plus the sha256 | the built APK |
+| `serve-data.sh` | validates `manifest-full.json`/`manifest-lite.json` against the asset tree, then serves it over HTTP for `DataSetupActivity` and prints the endpoint | - |
 | `apk-verify.py` | read the zip structures and prove the library is stored, aligned, intact; no SDK needed | - |
 | `wrapper-pins.sh` | `javap` the compiled wrapper and fail when a name `libGame.so` looks up is gone | `tests/pins/oswrapper-pins.txt` |
 | `jni-pins.py` | match `native` declarations against the symbols a library exports, both directions | `libGame.so` |
@@ -114,6 +115,7 @@ tidak benar.
 | `guide-check.py` | membuktikan panduan offline hanya memanggil tiga metode jembatan di `WebPanelActivity`, tidak memuat aset jarak jauh, dan membawa dua tabel bahasa | `--page`, `--bridge` |
 | `patch-termux.sh` | kerja yang sama di HP: `zip -0`, `apksigner --lib-page-alignment`, tanpa binary SDK | itu inputnya |
 | `serve-apk.sh` | menyalin APK terbaru lalu menyajikannya lewat HTTP, mencetak URL Tailscale dan LAN beserta sha256 | APK hasil build |
+| `serve-data.sh` | memvalidasi `manifest-full.json`/`manifest-lite.json` terhadap tree aset, lalu menyajikannya lewat HTTP untuk `DataSetupActivity` dan mencetak endpoint-nya | - |
 | `apk-verify.py` | membaca struktur zip dan membuktikan library stored, aligned, utuh; tanpa SDK | - |
 | `wrapper-pins.sh` | `javap` wrapper hasil kompilasi, gagal kalau ada nama yang dicari `libGame.so` hilang | `tests/pins/oswrapper-pins.txt` |
 | `jni-pins.py` | mencocokkan deklarasi `native` dengan simbol yang diekspor library, dua arah | `libGame.so` |

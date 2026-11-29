@@ -2,6 +2,7 @@ package com.ferzdevzgta.game;
 
 import com.ferzdevzgta.game.data.CacheDownloaderTest;
 import com.ferzdevzgta.game.data.CacheManifestTest;
+import com.ferzdevzgta.game.data.DataEndpointTest;
 import com.ferzdevzgta.game.input.GamepadMapTest;
 import com.ferzdevzgta.game.log.LogRotationTest;
 import com.ferzdevzgta.game.log.SessionGuardTest;
@@ -30,6 +31,8 @@ public final class TestMain {
         CacheManifestTest.run();
         System.out.println("-- CacheDownloader");
         CacheDownloaderTest.run();
+        System.out.println("-- DataEndpoint");
+        DataEndpointTest.run();
         System.out.println("-- LogRotation");
         LogRotationTest.run();
         CrashHandlerTest.run();

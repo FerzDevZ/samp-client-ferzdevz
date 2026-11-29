@@ -51,7 +51,6 @@ DEFAULT_ROOT = "/storage/emulated/0/GTA"
 # NvFOpen() rewrites these names from data/ to SAMP/, so a tree without them fails
 # while the file it seems to want is present under a different directory.
 SAMP_REQUIRED = (
-    "servers.txt",
     "main.scm",
     "script.img",
     "gta.dat",
@@ -61,10 +60,22 @@ SAMP_REQUIRED = (
     "vehicles.ide",
 )
 
+# Written by ServerBrowserActivity on first run, so its absence is normal in a
+# freshly downloaded tree and must not fail the check.
+SAMP_RUNTIME = ("servers.txt", "settings.ini")
+
 TEXDB_DIRS = ("samp", "mobile", "txd", "gta3", "gta_int", "cutscene", "player", "menu")
 
 # Loaded directly by name, not through gta.dat.
 DATA_CORE = ("timecyc.dat", "script/main.scm")
+
+# gta.dat names these two, but the Android SA-MP ports do not ship them: the
+# mission script lives at SAMP/main.scm + SAMP/script.img and there are no
+# cutscene models. Requiring them would fail every complete tree of this port.
+DAT_ABSENT_IN_PORT = ("data/script/script.img", "models/cutscene.img")
+
+# Where the mission script really lives in this layout.
+DATA_CORE_FALLBACK = {"script/main.scm": "SAMP/main.scm"}
 
 DAT_EXTENSIONS = (".ide", ".ipl", ".col", ".img", ".dat")
 
@@ -292,8 +303,9 @@ def check_samp(tree):
     directory = require_directory(tree, group, "SAMP")
     for name in SAMP_REQUIRED:
         require_file(tree, group, "SAMP/" + name, "SAMP/" + name)
-    if tree.find("SAMP/settings.ini") is None:
-        group["notes"].append("settings.ini absent, optional (written on first run)")
+    for name in SAMP_RUNTIME:
+        if tree.find("SAMP/" + name) is None:
+            group["notes"].append("%s absent, optional (written on first run)" % name)
     return finish_group(tree, group, directory)
 
 
@@ -312,10 +324,18 @@ def check_data(tree, dat_references):
         if name in seen:
             continue
         seen.add(name)
+        lowered = name.lower()
+        if lowered in DAT_ABSENT_IN_PORT:
+            group["notes"].append("%s named by gta.dat but not shipped by this port" % name)
+            continue
         if tree.find(name) is not None:
             continue
-        alternative = name[5:] if name.lower().startswith("data/") else "data/" + name
+        alternative = name[5:] if lowered.startswith("data/") else "data/" + name
         if tree.find(alternative) is not None:
+            continue
+        fallback = DATA_CORE_FALLBACK.get(lowered)
+        if fallback is not None and tree.find(fallback) is not None:
+            group["notes"].append("%s supplied by %s" % (name, fallback))
             continue
         require_file(tree, group, name, name)
     return finish_group(tree, group, directory)
@@ -324,10 +344,18 @@ def check_data(tree, dat_references):
 def check_models(tree, dat_references):
     group = new_group("models/")
     directory = require_directory(tree, group, "models")
-    require_file(tree, group, "models/gta3.img", "models/gta3.img")
+    # Two layouts exist. The PC/mobile port keeps the big archive at models/gta3.img;
+    # the Android SA-MP ports ship it inside the texture directory as texdb/gta3.img.
+    # Either satisfies the engine, so do not fail a tree that has only one of them.
+    if tree.find("models/gta3.img") is None and tree.find("texdb/gta3.img") is None:
+        mark_missing(group, "models/gta3.img", "no models/gta3.img and no texdb/gta3.img")
     for reference in dat_references:
-        if reference.lower().endswith(".img"):
-            require_file(tree, group, reference, reference)
+        if not reference.lower().endswith(".img"):
+            continue
+        if reference.lower() in DAT_ABSENT_IN_PORT:
+            # Named by gta.dat, not shipped by this port; check_data already notes it.
+            continue
+        require_file(tree, group, reference, reference)
     if directory is not None and tree.find("models/player.img") is None:
         group["notes"].append("models/player.img absent, skins may fall back to missing models")
     return finish_group(tree, group, directory)
@@ -347,6 +375,14 @@ def check_single(tree, group_name, relative):
 
 def check_texdb(tree, name):
     group = new_group("texdb/" + name)
+    # Checked before the directory is required: this port ships no cutscene
+    # assets at all, and the engine's guarded load (game.cpp
+    # LoadTextureDatabaseIfPresent) skips a database it cannot find.
+    if name == "cutscene" and tree.find("texdb/cutscene") is None:
+        group["status"] = "OPTIONAL"
+        group["notes"].append("absent, allowed: this port ships no cutscene assets, "
+                              "the client skips the database")
+        return group
     directory = require_directory(tree, group, "texdb/" + name)
     pattern = "texdb/%s/%s.*.tmb" % (name, name)
     if directory is None:
