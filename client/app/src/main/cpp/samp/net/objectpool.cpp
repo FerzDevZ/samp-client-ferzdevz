@@ -26,6 +26,8 @@ CObjectPool::~CObjectPool()
 
 bool CObjectPool::New(OBJECTID ObjectID, int iModel, CVector vecPos, CVector vecRot, float fDrawDistance)
 {
+    if (ObjectID >= MAX_OBJECTS) return false;
+
     if (m_pObjects[ObjectID] != nullptr) {
         Delete(ObjectID);
     }

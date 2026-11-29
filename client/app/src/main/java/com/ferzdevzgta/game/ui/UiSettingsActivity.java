@@ -107,6 +107,12 @@ public class UiSettingsActivity extends AppCompatActivity {
                 if (voice != null) {
                     voice.setChecked(granted);
                 }
+                // The switch only reaches settings.ini through save(). save() returned as soon as
+                // it asked for the grant, so the write it was doing is completed here, with the
+                // value the answer allows and every other field still on screen.
+                if (ini != null) {
+                    save();
+                }
                 Toast.makeText(this, getString(granted
                         ? R.string.settings_voice_on
                         : R.string.settings_voice_denied), Toast.LENGTH_LONG).show();
@@ -355,10 +361,11 @@ public class UiSettingsActivity extends AppCompatActivity {
         int written = 0;
         CheckBox voiceBox = flagFields.get("gui.VoiceChatEnable");
         if (voiceBox != null && voiceBox.isChecked() && !hasMicPermission()) {
-            // Save the switch as off and ask for the grant, instead of writing a key that cannot
-            // work and leaving the player with a dead voice button.
+            // Ask for the grant and stop here. The checkbox stays off and the key is written by
+            // the permission callback, so nothing below can persist a voice flag that cannot work.
             voiceBox.setChecked(false);
             micLauncher.launch(android.Manifest.permission.RECORD_AUDIO);
+            return;
         }
         for (Map.Entry<String, EditText> e : numericFields.entrySet()) {
             String[] parts = e.getKey().split("\\.");

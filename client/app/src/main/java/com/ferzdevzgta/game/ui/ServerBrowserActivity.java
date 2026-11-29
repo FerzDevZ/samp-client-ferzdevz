@@ -19,6 +19,7 @@ import com.ferzdevzgta.game.servers.GameConfig;
 import com.ferzdevzgta.game.servers.DeepLink;
 import com.ferzdevzgta.game.servers.ServerEndpoint;
 import com.ferzdevzgta.game.servers.ServerList;
+import com.ferzdevzgta.game.settings.IniFile;
 
 import java.io.File;
 import java.io.IOException;
@@ -361,11 +362,8 @@ public class ServerBrowserActivity extends AppCompatActivity {
 
     private void writeServers(List<ServerEndpoint> list) throws IOException {
         File file = GameConfig.serversFile();
-        File parent = file.getParentFile();
-        if (parent != null && !parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
-            throw new IOException("cannot create " + parent);
-        }
-        Files.write(file.toPath(), ServerList.serialize(list).getBytes(StandardCharsets.UTF_8));
+        // Atomic: a crash while saving used to leave a truncated server list behind.
+        IniFile.atomicWrite(file, ServerList.serialize(list).getBytes(StandardCharsets.UTF_8));
     }
 
     private void showError(String message, int tone) {

@@ -1,18 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  Every FileProvider share in the app is a file under <gta root>:
+    GTA/logcat.txt          (DataSetup / UiSettings / Diagnostics: share log)
+    GTA/Screenshots/*.png   (GameActivityBase: share shot)
+  The previous <external-path path="." /> handed any file on shared storage to whichever app the
+  user picked from the chooser. Nothing else needs a path here; if a future share reads from
+  app-private storage, add the narrowest files-path/cache-path entry that covers it.
+-->
 <paths>
     <external-path
-        name="external"
-        path="." />
-    <external-files-path
-        name="external_files"
-        path="." />
-    <cache-path
-        name="cache"
-        path="." />
-    <external-cache-path
-        name="external_cache"
-        path="." />
-    <files-path
-        name="files"
-        path="." />
+        name="gta"
+        path="GTA/" />
 </paths>

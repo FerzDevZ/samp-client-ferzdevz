@@ -26,11 +26,26 @@ extern "C" bool MSHookFunction(void* symbol, void* replace, void** result);
 #endif
 
 //#if VER_x32
+// GET_LR: caller identification for hooks. READ THE CONTRACT BEFORE USING IT.
+//
+// The value it returns is __builtin_return_address(0) (the link register of the
+// hook body) minus the libGame base, i.e. it is only a libGame code offset when
+// the hook function was entered by a direct call/BL from libGame itself.
+//
+// It is INVALID when the hook is installed with CHook::InlineHook(), because
+// that goes through shadowhook, which enters the replacement through a
+// trampoline/relay allocated outside libGame. In that case the link register
+// holds the relay, so the result is a garbage offset and every comparison such
+// as `if (dwRetAddr == 0x6FB42C)` is silently false. Do not build behaviour that
+// depends on caller identity on top of an inline hook; compare state instead
+// (a flag or an argument), or route the site through CHook::InstallPLT, where
+// the caller really is the libGame call site.
 #define GET_LR(dwRetAddr) \
     do { \
         uintptr_t lr = reinterpret_cast<uintptr_t>(__builtin_return_address(0)); \
         dwRetAddr = lr - g_libGTASA; \
     } while (0)
+
 //#endif
 
 

@@ -32,6 +32,7 @@ import com.ferzdevzgta.game.servers.DeepLink;
 import com.ferzdevzgta.game.servers.GameConfig;
 import com.ferzdevzgta.game.servers.ServerEndpoint;
 import com.ferzdevzgta.game.servers.ServerList;
+import com.ferzdevzgta.game.settings.IniFile;
 import com.ferzdevzgta.game.ui.Community;
 import com.ferzdevzgta.game.ui.DataSetupActivity;
 import com.ferzdevzgta.game.ui.ServerBrowserActivity;
@@ -293,11 +294,7 @@ public class MainActivity extends AppCompatActivity {
                         StandardCharsets.UTF_8));
             }
             servers = ServerList.addOrReplace(servers, target);
-            File parent = file.getParentFile();
-            if (parent != null && !parent.isDirectory()) {
-                parent.mkdirs();
-            }
-            Files.write(file.toPath(), ServerList.serialize(servers).getBytes(StandardCharsets.UTF_8));
+            IniFile.atomicWrite(file, ServerList.serialize(servers).getBytes(StandardCharsets.UTF_8));
             GameConfig.select(target);
             Toast.makeText(this, getString(R.string.link_added, target.address()),
                     Toast.LENGTH_LONG).show();

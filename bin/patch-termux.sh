@@ -6,10 +6,11 @@
 # apksigner itself, and the result is signed and verified.
 #
 # Why not zipalign: zipalign and aapt2 are x86-64 Android SDK binaries and do not run on
-# an aarch64 phone. `apksigner --lib-page-alignment 4096` page aligns the native
+# an aarch64 phone. `apksigner --lib-page-alignment 16384` page aligns the native
 # libraries while signing, so the separate alignment step disappears. The result is
 # checked by bin/apk-verify.py, which reads the zip structures instead of shelling out
-# to the SDK.
+# to the SDK. 16384, not 4096: a library aligned to 4 KB still installs and then fails
+# to mmap on a device with 16 KB pages (Android 15/16 on 16 KB hardware).
 #
 # One-time setup in Termux:
 #   pkg install openjdk-21 apksigner zip unzip python
@@ -38,7 +39,7 @@ ENTRY="lib/arm64-v8a/libGame.so"
 die() { printf 'FAIL: %s\n' "$*" >&2; exit 1; }
 log() { printf '  %s\n' "$*"; }
 
-usage() { sed -n '2,24p' "${BASH_SOURCE[0]}"; }
+usage() { sed -n '2,22p' "${BASH_SOURCE[0]}"; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -72,6 +73,22 @@ if [ -n "$missing" ]; then
 fi
 log "apksigner, zip, unzip, keytool, python3 present"
 
+# 16 KB page alignment, not 4 KB. A stored .so whose data offset is a multiple of
+# 4096 still installs, then fails to mmap on Android 15/16 hardware with 16 KB pages.
+# apksigner gained --lib-page-alignment later than the flagless versions still found
+# in some Termux installs, so probe the option instead of passing it blind.
+ALIGN_KB=16
+ALIGN_ARGS=()
+APKSIGNER_HELP="$(apksigner sign --help 2>&1 || true)"
+if grep -q -- '--lib-page-alignment' <<<"$APKSIGNER_HELP"; then
+  ALIGN_ARGS=(--lib-page-alignment "$((ALIGN_KB * 1024))")
+  log "lib alignment: $((ALIGN_KB * 1024)) bytes (--lib-page-alignment)"
+else
+  printf 'WARNING: this apksigner has no --lib-page-alignment, so the injected library\n' >&2
+  printf '         keeps whatever offset zip gave it. Expect verification to refuse it;\n' >&2
+  printf '         install a newer apksigner: pkg install android-tools (build-tools 35+).\n' >&2
+fi
+
 echo "== finding the two halves =="
 # A modern install is split: the manifest lives in base.apk, the library in
 # split_config.arm64_v8a.apk. Resolve by content, never by file name.
@@ -84,9 +101,13 @@ if [ -n "$GTA" ]; then
 else
   for file in "$SPLIT_DIR"/*.apk; do
     [ -f "$file" ] || continue
+    # Two independent questions. A monolithic APK carries both the manifest and the
+    # library, so an `elif` here would leave PKG_APK empty and the script would die
+    # looking for a manifest that is already there.
     if unzip -l "$file" 2>/dev/null | grep -q " $ENTRY\$"; then
       GAME_APK="$file"
-    elif unzip -l "$file" 2>/dev/null | grep -q "AndroidManifest.xml"; then
+    fi
+    if unzip -l "$file" 2>/dev/null | grep -q "AndroidManifest.xml"; then
       PKG_APK="$file"
     fi
   done
@@ -129,7 +150,7 @@ fi
 mkdir -p "$(dirname "$OUT")"
 apksigner sign \
   --min-sdk-version 28 \
-  --lib-page-alignment 4096 \
+  ${ALIGN_ARGS[@]+"${ALIGN_ARGS[@]}"} \
   --ks "$KS" --ks-key-alias "$KS_ALIAS" \
   --ks-pass "pass:$KS_PASS" --key-pass "pass:$KS_PASS" \
   --out "$OUT" "$TMP/work.apk" || die "apksigner sign failed"
@@ -137,8 +158,9 @@ apksigner sign \
 echo "== verifying the result =="
 apksigner verify --min-sdk-version 28 --print-certs "$OUT" >/dev/null 2>&1 \
   || die "signature verification failed"
-"$PY" "$ROOT/bin/apk-verify.py" --apk "$OUT" --entry "$ENTRY" --so "$SO" --expect-package "$PKG" \
-  || die "artifact verification failed"
+"$PY" "$ROOT/bin/apk-verify.py" --apk "$OUT" --entry "$ENTRY" --so "$SO" \
+  --align "$((ALIGN_KB * 1024))" --expect-package "$PKG" \
+  || die "artifact verification failed: the library must be stored (not deflated) on a $((ALIGN_KB * 1024))-byte page boundary, byte-identical to the file extracted from the game APK"
 
 if command -v sha256sum >/dev/null 2>&1; then
   ( cd "$(dirname "$OUT")" && sha256sum "$(basename "$OUT")" >"$(basename "$OUT").sha256" )

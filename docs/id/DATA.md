@@ -43,7 +43,7 @@ atau `--dir` (tree yang sudah diekstrak).
 | Varian | Isi | Ukuran kasar | Kompromi |
 |---|---|---|---|
 | `full` | semuanya: audio radio, film cutscene, tekstur, model | ~1,5–2,5 GB | radio jalan, cutscene main |
-| `lite` | folder `audio/` dan `movies/` dibuang | ~0,4–0,9 GB | tanpa radio, tanpa cutscene; gameplay dan SA-MP tidak terpengaruh |
+| `lite` | folder `audio/` dan `movies/` dibuang | ~0,4–0,9 GB | tanpa radio, tanpa cutscene; butuh client yang punya guard audio (lihat di bawah) |
 
 Dua ukuran itu perkiraan komunitas, tidak ada instalasi GTA SA di mesin tempat ini
 ditulis, jadi tidak diukur di sini. Tool mencetak angka asli dari file kamu dan
@@ -51,6 +51,27 @@ menuliskannya ke manifest.
 
 Menghapus audio mengubah ukuran, bukan status lisensi. `lite` sama-sama milik
 Rockstar seperti `full`.
+
+### Guard audio (kenapa `lite` butuh build terbaru)
+
+Tanpa folder `audio/`, inisialisasi audio engine dan entity audio senjata per-ped
+tetap jalan, dan build lama crash di situ: `SIGSEGV` di `0x28` dalam
+`CAEMP3BankLoader::LoadSoundBank`, dipanggil dari
+`CAEPedWeaponAudioEntity::Initialise` saat `CGame::Initialise`. Sekarang client
+memeriksa direktori bank audio saat start; kalau tidak ada, ia melewati
+`CAudioEngine::Initialise`, `CAEAudioHardware::Initialise`,
+`CAEPedWeaponAudioEntity::Initialise` dan `CAEMP3BankLoader::LoadSoundBank`,
+jadi instalasi `lite` tetap masuk ke game tanpa suara, bukan mati di layar
+loading.
+
+Switch-nya ada di `SAMP/settings.ini`:
+
+```ini
+[client]
+audio = 1        ; 0 mematikan audio walau data lengkap
+```
+
+Set `0` kalau HP menggantung saat membuka device audio.
 
 ## Manifest
 

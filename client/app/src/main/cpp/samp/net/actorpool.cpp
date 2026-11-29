@@ -24,6 +24,9 @@ CActorPool::~CActorPool()
 // 0.3.7
 void CActorPool::New(NEW_ACTOR* pNewActor)
 {
+    // ActorID is read straight off the network: refuse before the first index
+    if (!pNewActor || pNewActor->ActorID >= MAX_ACTORS) return;
+
     if (m_pActors[pNewActor->ActorID])
     {
         //if (gui) gui->chat()->addDebugMessage("Warning: actor %u was not deleted", pNewActor->ActorID);
@@ -54,8 +57,9 @@ void CActorPool::New(NEW_ACTOR* pNewActor)
 // 0.3.7
 void CActorPool::Delete(PLAYERID ActorID)
 {
-    CActor* pActor = GetAt(ActorID);
-    if (pActor) {
+    if (ActorID >= MAX_ACTORS) return;
+
+    if (m_bActorSlotState[ActorID] && m_pActors[ActorID]) {
         m_bActorSlotState[ActorID] = false;
         delete m_pActors[ActorID];
         m_pActors[ActorID] = nullptr;

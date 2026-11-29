@@ -4,7 +4,21 @@
 
 #include "Network.h"
 
+#include <sys/time.h>
+#include <cerrno>
+
 extern CNetGame *pNetGame;
+
+namespace
+{
+    // Cooperative stop flag for the receive loop. The loop blocks in recv() for
+    // at most kRecvTimeoutMs, so whoever wants the thread gone sets this, joins,
+    // and only then touches the socket. Never detach: a detached loop could
+    // recv() on a closed socket or race the next session's thread assignment.
+    std::atomic<bool> voiceThreadStop { false };
+
+    constexpr int kRecvTimeoutMs = 500;
+}
 
 bool Network::Init() noexcept
 {
@@ -22,6 +36,16 @@ bool Network::Init() noexcept
             (&sendBufferSize), sizeof(sendBufferSize)) == SOCKET_ERROR ||
         setsockopt(Network::socketHandle, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const void*>
             (&recvBufferSize), sizeof(recvBufferSize)) == SOCKET_ERROR)
+    {
+        return false;
+    }
+
+    // Bound the blocking recv() in VoiceThread, otherwise the loop can never
+    // observe the stop flag and join() would hang forever.
+    const timeval recvTimeout { 0, kRecvTimeoutMs * 1000 };
+
+    if(setsockopt(Network::socketHandle, SOL_SOCKET, SO_RCVTIMEO,
+        reinterpret_cast<const void*>(&recvTimeout), sizeof(recvTimeout)) == SOCKET_ERROR)
     {
         return false;
     }
@@ -59,8 +83,14 @@ void Network::Free() noexcept
 
     Network::connectionStatus = ConnectionStatus::Disconnected;
 
+    // Ask the receive loop to leave, wait for it (bounded by kRecvTimeoutMs one
+    // blocking recv), and only then close the socket it was reading from.
+    voiceThreadStop.store(true, std::memory_order_relaxed);
+
     if(Network::voiceThread.joinable())
-        Network::voiceThread.detach();
+        Network::voiceThread.join();
+
+    voiceThreadStop.store(false, std::memory_order_relaxed);
 
     close(Network::socketHandle);
     Network::socketHandle = INVALID_SOCKET;
@@ -284,7 +314,7 @@ void Network::VoiceThread() noexcept
     keepAlivePacket.stream = NULL;
     keepAlivePacket.CalcHash();
 
-    while(true)
+    while(!voiceThreadStop.load(std::memory_order_relaxed))
     {
         const auto curStatus = Network::connectionStatus;
 
@@ -317,7 +347,14 @@ void Network::VoiceThread() noexcept
             Network::inputVoicePacket.GetSize(), NULL);
 
         if(received == SOCKET_ERROR)
+        {
+            // SO_RCVTIMEO expired or the read was interrupted: not an error, just
+            // go around and re-check the stop flag / connection status.
+            if(errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+                continue;
+
             break;
+        }
 
         if(received < static_cast<decltype(received)>(sizeof(VoicePacket)))
             continue;
@@ -429,6 +466,15 @@ bool Network::OnRaknetReceive(Packet& packet) noexcept
 
             Network::connectionStatus = ConnectionStatus::SVConnecting;
 
+            // Never assign over a still-joinable thread: std::thread::operator=
+            // on a joinable object calls std::terminate. Stop the old loop first.
+            voiceThreadStop.store(true, std::memory_order_relaxed);
+
+            if(Network::voiceThread.joinable())
+                Network::voiceThread.join();
+
+            voiceThreadStop.store(false, std::memory_order_relaxed);
+
             Network::voiceThread = std::thread(Network::VoiceThread);
         } 
         break;
@@ -476,8 +522,12 @@ void Network::OnRaknetDisconnect() noexcept
 
     Network::connectionStatus = ConnectionStatus::Disconnected;
 
+    voiceThreadStop.store(true, std::memory_order_relaxed);
+
     if(Network::voiceThread.joinable())
-        Network::voiceThread.detach();
+        Network::voiceThread.join();
+
+    voiceThreadStop.store(false, std::memory_order_relaxed);
 
     Network::serverIp.clear();
     Network::serverKey = NULL;

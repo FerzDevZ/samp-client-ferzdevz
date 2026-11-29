@@ -70,12 +70,13 @@ bool ImGuiWrapper::initialize()
 
     m_renderer = new ImGuiRenderer(ImGui::GetBackgroundDrawList(), font);
 
-    // voice
-    /*for (const auto& deviceInitCallback : Render::deviceInitCallbacks) {
+    // voice: SpeakerList/MicroIcon textures are only loaded by these callbacks,
+    // and CVoiceRender::Init() registers them but never fires them itself.
+    for (const auto& deviceInitCallback : CVoiceRender::deviceInitCallbacks) {
         if (deviceInitCallback != nullptr) {
             deviceInitCallback();
         }
-    }*/
+    }
 
     return true;
 }
@@ -86,10 +87,14 @@ void ImGuiWrapper::render()
 	ImGui::NewFrame();
 
 
-	// voice
-	/*if (pNetGame) {
+	// voice: this pump is the only driver of Plugin::MainLoop (voice capture,
+	// playback and push-to-talk). Without it no voice channel is ever created.
+	if (pUI != nullptr && pNetGame != nullptr) {
 
-		if (pUI->dialog()->visible() || pUI->playertablist()->visible() || pNetGame->GetTextDrawPool()->GetState()) {
+		CTextDrawPool* textDrawPool = pNetGame->GetTextDrawPool();
+
+		if (pUI->dialog()->visible() || pUI->playertablist()->visible() ||
+			(textDrawPool != nullptr && textDrawPool->GetState())) {
 			SpeakerList::Hide();
 			MicroIcon::Hide();
 		}
@@ -98,12 +103,12 @@ void ImGuiWrapper::render()
 			MicroIcon::Show();
 		}
 
-		for (const auto& renderCallback : Render::renderCallbacks) {
+		for (const auto& renderCallback : CVoiceRender::renderCallbacks) {
 			if (renderCallback != nullptr) {
 				renderCallback();
 			}
 		}
-	}*/
+	}
 
 	drawList();
 	ImGui::EndFrame();
@@ -116,11 +121,11 @@ void ImGuiWrapper::shutdown()
 	Log::traceLastFunc("ImGuiWrapper::shutdown");
 
 	// voice
-	/*for (const auto& deviceFreeCallback : Render::deviceFreeCallbacks) {
+	for (const auto& deviceFreeCallback : CVoiceRender::deviceFreeCallbacks) {
 		if (deviceFreeCallback != nullptr) {
 			deviceFreeCallback();
 		}
-	}*/
+	}
 
 	destroyFontTexture();
 }

@@ -6,11 +6,28 @@ public:
 	CPlayerPool();
 	~CPlayerPool();
 
-	void SetPlayerName(PLAYERID playerId, char* szName) { strcpy(m_szPlayerNames[playerId], szName); }
-	char* GetPlayerName(PLAYERID playerId){ return m_szPlayerNames[playerId]; }
+	// playerId comes from the network: reject out-of-range before the first index,
+	// and never copy more than the slot holds (MAX_PLAYER_NAME chars + NUL).
+	void SetPlayerName(PLAYERID playerId, const char* szName) {
+		if (playerId >= MAX_PLAYERS || !szName) return;
+
+		strncpy(m_szPlayerNames[playerId], szName, MAX_PLAYER_NAME);
+		m_szPlayerNames[playerId][MAX_PLAYER_NAME] = '\0';
+	}
+
+	char* GetPlayerName(PLAYERID playerId) {
+		static char szEmptyName[1] = { 0 };
+
+		if (playerId >= MAX_PLAYERS) return szEmptyName;
+
+		return m_szPlayerNames[playerId];
+	}
 
 	void SetLocalPlayerName(const char* szPlayerName) {
-		strcpy(m_szLocalPlayerName, szPlayerName);
+		if (!szPlayerName) return;
+
+		strncpy(m_szLocalPlayerName, szPlayerName, MAX_PLAYER_NAME);
+		m_szLocalPlayerName[MAX_PLAYER_NAME] = '\0';
 	}
 	
 	char* GetLocalPlayerName() {
@@ -39,7 +56,7 @@ public:
 
 	// 0.3.7
 	CRemotePlayer* GetAt(PLAYERID playerId) {
-		if (playerId > MAX_PLAYERS || 
+		if (playerId >= MAX_PLAYERS || 
 			m_bPlayerSlotState[playerId] == false ||
 			m_pPlayers[playerId] == nullptr) {
 			return nullptr;
@@ -49,7 +66,7 @@ public:
 	}
 	// 0.3.7
 	bool GetSlotState(PLAYERID playerId) {
-		if (playerId > MAX_PLAYERS) {
+		if (playerId >= MAX_PLAYERS) {
 			return false;
 		}
 

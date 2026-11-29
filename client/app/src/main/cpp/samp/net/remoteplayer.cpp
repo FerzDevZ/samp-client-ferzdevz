@@ -611,6 +611,7 @@ void CRemotePlayer::StoreOnFootFullSyncData(ONFOOT_SYNC_DATA *ofSync, uint32_t d
 // 0.3.7
 void CRemotePlayer::StoreInCarFullSyncData(INCAR_SYNC_DATA* picSync, uint32_t dwTime)
 {
+	if (!m_pPlayerPed || !m_pPlayerPed->m_pPed) return;
 	if (!dwTime || dwTime - m_dwLastStoredSyncDataTime >= 0) {
 		m_dwLastStoredSyncDataTime = dwTime;
 		memcpy(&m_icSync, picSync, sizeof(INCAR_SYNC_DATA));

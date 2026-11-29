@@ -17,7 +17,7 @@ void ScrSetGravity(RPCParameters *rpcParams)
 
 	float fGravity;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(fGravity);
+	if (!bsData.Read(fGravity)) return;
 	
 	pGame->SetGravity(fGravity);
 
@@ -122,7 +122,7 @@ void ScrSetSpawnInfo(RPCParameters *rpcParams)
 
 	PLAYER_SPAWN_INFO spawnInfo;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read((char*)&spawnInfo, sizeof(PLAYER_SPAWN_INFO));
+	if (!bsData.Read((char*)&spawnInfo, sizeof(PLAYER_SPAWN_INFO))) return;
 
 	pNetGame->GetPlayerPool()->GetLocalPlayer()->SetSpawnInfo(&spawnInfo);
 
@@ -142,7 +142,7 @@ void ScrAddGangZone(RPCParameters *rpcParams)
 	CGangZonePool *pGangZonePool = pNetGame->GetGangZonePool();
 	if (pGangZonePool)
 	{
-		bsData.Read(wZoneID);
+		if (!bsData.Read(wZoneID)) return;
 		bsData.Read(minX);
 		bsData.Read(minY);
 		bsData.Read(maxX);
@@ -162,7 +162,7 @@ void ScrGangZoneDestroy(RPCParameters *rpcParams)
 	if (pGangZonePool)
 	{
 		uint16_t wZoneID;
-		bsData.Read(wZoneID);
+		if (!bsData.Read(wZoneID)) return;
 		pGangZonePool->Delete(wZoneID);
 	}
 }
@@ -178,7 +178,7 @@ void ScrGangZoneFlash(RPCParameters *rpcParams)
 	{
 		uint16_t wZoneID;
 		uint32_t dwColor;
-		bsData.Read(wZoneID);
+		if (!bsData.Read(wZoneID)) return;
 		bsData.Read(dwColor);
 		pGangZonePool->Flash(wZoneID, dwColor);
 	}
@@ -194,7 +194,7 @@ void ScrGangZoneStopFlash(RPCParameters *rpcParams)
 	if (pGangZonePool)
 	{
 		uint16_t wZoneID;
-		bsData.Read(wZoneID);
+		if (!bsData.Read(wZoneID)) return;
 		pGangZonePool->StopFlash(wZoneID);
 	}
 }
@@ -347,7 +347,7 @@ void ScrDestroyObject(RPCParameters *rpcParams)
 
 	OBJECTID ObjectID;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(ObjectID);
+	if (!bsData.Read(ObjectID)) return;
 
 	iTotalObjects--;
 	//LOGI("DestroyObject; Total objects: %d", iTotalObjects);
@@ -466,7 +466,7 @@ void ScrSetPlayerSkin(RPCParameters* rpcParams)
 	int iPlayerID;
 	int iModel;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(iPlayerID);
+	if (!bsData.Read(iPlayerID)) return;
 	bsData.Read(iModel);
 
 	if (IsValidPedModel(iModel))
@@ -504,7 +504,7 @@ void ScrSetPlayerMapIcon(RPCParameters* rpcParams)
 	uint32_t dwColor;
 	uint8_t byteStyle;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(byteIconID);
+	if (!bsData.Read(byteIconID)) return;
 	bsData.Read(vecPos.x);
 	bsData.Read(vecPos.y);
 	bsData.Read(vecPos.z);
@@ -528,7 +528,7 @@ void ScrRemovePlayerMapIcon(RPCParameters* rpcParams)
 
 	uint8_t byteIconID;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(byteIconID);
+	if (!bsData.Read(byteIconID)) return;
 
 	pNetGame->DisableMapIcon(byteIconID);
 }
@@ -541,7 +541,7 @@ void ScrShowNameTag(RPCParameters* rpcParams)
 	PLAYERID PlayerID;
 	uint8_t byteShowNameTag;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(PlayerID);
+	if (!bsData.Read(PlayerID)) return;
 	bsData.Read(byteShowNameTag);
 
 	CPlayerPool* pPlayerPool = pNetGame->GetPlayerPool();
@@ -570,13 +570,13 @@ void ScrApplyPlayerAnimation(RPCParameters* rpcParams)
 	bool bLoop, bLockX, bLockY, bFreeze;
 	uint32_t dwTime;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(PlayerID);
+	if (!bsData.Read(PlayerID)) return;
 	
-	bsData.Read(byteLength);
+	if (!bsData.Read(byteLength)) return;
 	bsData.Read(szAnimLib, byteLength);
 	szAnimLib[byteLength] = '\0';
 
-	bsData.Read(byteLength);
+	if (!bsData.Read(byteLength)) return;
 	bsData.Read(szAnimName, byteLength);
 	szAnimName[byteLength] = '\0';
 
@@ -597,8 +597,11 @@ void ScrApplyPlayerAnimation(RPCParameters* rpcParams)
 		}
 		else {
 			if (pPlayerPool->GetSlotState(PlayerID)) {
-				pPlayerPed = pPlayerPool->GetAt(PlayerID)->GetPlayerPed();
-				pPlayerPool->GetAt(PlayerID)->m_bAppliedAnimation = true;
+				CRemotePlayer* pRemotePlayer = pPlayerPool->GetAt(PlayerID);
+				if (pRemotePlayer) {
+					pPlayerPed = pRemotePlayer->GetPlayerPed();
+					pRemotePlayer->m_bAppliedAnimation = true;
+				}
 			}
 		}
 
@@ -653,7 +656,7 @@ void ScrSetPlayerHealth(RPCParameters* rpcParams)
 
 	float fHealth;
 	RakNet::BitStream bsData((unsigned char*)Data, (iBitLength / 8) + 1, false);
-	bsData.Read(fHealth);
+	if (!bsData.Read(fHealth)) return;
 
 	pNetGame->GetPlayerPool()->GetLocalPlayer()->GetPlayerPed()->SetHealth(fHealth);
 }
@@ -666,8 +669,8 @@ void ScrGivePlayerWeapon(RPCParameters* rpcParams)
 	int iWeapon;
 	int iAmmo;
 	RakNet::BitStream bsData((unsigned char*)Data, (iBitLength / 8) + 1, false);
-	bsData.Read(iWeapon);
-	bsData.Read(iAmmo);
+	if (!bsData.Read(iWeapon)) return;
+	if (!bsData.Read(iAmmo)) return;
 	pNetGame->GetPlayerPool()->GetLocalPlayer()->GetPlayerPed()->GiveWeapon(iWeapon, iAmmo);
 }
 // 0.3.7
@@ -725,7 +728,7 @@ void ScrHideTextDraw(RPCParameters* rpcParams)
 
 	uint16_t wTextDrawID;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(wTextDrawID);
+	if (!bsData.Read(wTextDrawID)) return;
 
 	pTextDrawPool->Delete(wTextDrawID);
 }
@@ -741,8 +744,8 @@ void ScrTextDrawSetString(RPCParameters * rpcParams)
 	uint16_t wTextDrawID;
 	uint16_t wTextLength;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(wTextDrawID);
-	bsData.Read(wTextLength);
+	if (!bsData.Read(wTextDrawID)) return;
+	if (!bsData.Read(wTextLength)) return;
 
 	if (wTextLength < 1024)
 	{
@@ -781,7 +784,7 @@ void ScrSetPlayerAmmo(RPCParameters* rpcParams)
 	uint8_t byteWeapon;
 	uint16_t wAmmo;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(byteWeapon);
+	if (!bsData.Read(byteWeapon)) return;
 	bsData.Read(wAmmo);
 
 	pLocalPlayer->GetPlayerPed()->SetAmmo(byteWeapon, wAmmo);
@@ -795,7 +798,7 @@ void ScrSetVehicleHealth(RPCParameters* rpcParams)
 	VEHICLEID VehicleID;
 	float fHealth;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(VehicleID);
+	if (!bsData.Read(VehicleID)) return;
 	bsData.Read(fHealth);
 
 	CVehiclePool* pVehiclePool = pNetGame->GetVehiclePool();
@@ -816,8 +819,8 @@ void ScrAttachTrailerToVehicle(RPCParameters* rpcParams)
 	VEHICLEID TrailerID;
 	VEHICLEID VehicleID;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(TrailerID);
-	bsData.Read(VehicleID);
+	if (!bsData.Read(TrailerID)) return;
+	if (!bsData.Read(VehicleID)) return;
 
 	CVehiclePool* pVehiclePool = pNetGame->GetVehiclePool();
 	if (!pVehiclePool) return;
@@ -842,7 +845,7 @@ void ScrDetachTrailerFromVehicle(RPCParameters* rpcParams)
 
 	VEHICLEID VehicleID;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(VehicleID);
+	if (!bsData.Read(VehicleID)) return;
 
 	CVehicle* pVehicle = pVehiclePool->GetAt(VehicleID);
 	if (pVehicle)
@@ -889,8 +892,8 @@ void ScrSetVehicleNumberPlate(RPCParameters* rpcParams)
 	uint8_t byteLength;
 	char szPlateName[32+1];
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(VehicleID);
-	bsData.Read(byteLength);
+	if (!bsData.Read(VehicleID)) return;
+	if (!bsData.Read(byteLength)) return;
 	if (byteLength > 32) return;
 
 	bsData.Read(szPlateName, byteLength);
@@ -918,7 +921,7 @@ void ScrSpectatePlayer(RPCParameters* rpcParams)
 	PLAYERID PlayerID;
 	uint8_t byteMode;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(PlayerID);
+	if (!bsData.Read(PlayerID)) return;
 	bsData.Read(byteMode);
 
 	switch (byteMode) 
@@ -946,7 +949,7 @@ void ScrSpectateVehicle(RPCParameters* rpcParams)
 	VEHICLEID VehicleID;
 	uint8_t byteMode;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(VehicleID);
+	if (!bsData.Read(VehicleID)) return;
 	bsData.Read(byteMode);
 
 	switch (byteMode)
@@ -977,7 +980,7 @@ void ScrRemoveVehicleComponent(RPCParameters* rpcParams)
 	VEHICLEID VehicleID;
 	uint16_t wComponent;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(VehicleID);
+	if (!bsData.Read(VehicleID)) return;
 	bsData.Read(wComponent);
 
 	CVehicle* pVehicle = pVehiclePool->GetAt(VehicleID);
@@ -1038,7 +1041,7 @@ void ScrSetPlayerFightingStyle(RPCParameters* rpcParams)
 	PLAYERID PlayerID;
 	uint8_t byteStyle;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(PlayerID);
+	if (!bsData.Read(PlayerID)) return;
 	bsData.Read(byteStyle);
 
 	CPlayerPool* pPlayerPool = pNetGame->GetPlayerPool();
@@ -1144,7 +1147,7 @@ void ScrSetVehicleTireDamageStatus(RPCParameters* rpcParams)
 	VEHICLEID VehicleID;
 	uint8_t byteTireDamageStatus;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(VehicleID);
+	if (!bsData.Read(VehicleID)) return;
 	bsData.Read(byteTireDamageStatus);
 
 	CVehiclePool* pVehiclePool = pNetGame->GetVehiclePool();
@@ -1164,7 +1167,7 @@ void ScrSetPlayerTeam(RPCParameters* rpcParams)
 	PLAYERID PlayerID;
 	uint8_t byteTeam;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(PlayerID);
+	if (!bsData.Read(PlayerID)) return;
 	bsData.Read(byteTeam);
 
 	CPlayerPool* pPlayerPool = pNetGame->GetPlayerPool();
@@ -1196,8 +1199,8 @@ void ScrSetPlayerName(RPCParameters* rpcParams)
 	char szName[28];
 	uint8_t byteSuccess;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(PlayerID);
-	bsData.Read(byteLen);
+	if (!bsData.Read(PlayerID)) return;
+	if (!bsData.Read(byteLen)) return;
 	if (byteLen > MAX_PLAYER_NAME) return;
 
 	bsData.Read(szName, byteLen);
@@ -1270,7 +1273,7 @@ void ScrPutPlayerInVehicle(RPCParameters* rpcParams)
 	VEHICLEID VehicleID;
 	uint8_t byteSeatID;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(VehicleID);
+	if (!bsData.Read(VehicleID)) return;
 	bsData.Read(byteSeatID);
 
 	CVehiclePool* pVehiclePool = pNetGame->GetVehiclePool();
@@ -1317,7 +1320,7 @@ void ScrSetPlayerColor(RPCParameters* rpcParams)
 	PLAYERID PlayerID;
 	uint32_t dwColor;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(PlayerID);
+	if (!bsData.Read(PlayerID)) return;
 	bsData.Read(dwColor);
 
 	CPlayerPool* pPlayerPool = pNetGame->GetPlayerPool();
@@ -1353,7 +1356,7 @@ void ScrShowGameText(RPCParameters* rpcParams)
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
 	bsData.Read(iSize);
 	bsData.Read(iTime);
-	bsData.Read(iLen);
+	if (!bsData.Read(iLen)) return;
 
 	if (iLen < 0 || iLen > 200) return;
 
@@ -1372,7 +1375,7 @@ void ScrSetVehiclePos(RPCParameters* rpcParams)
 	float fY;
 	float fZ;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(VehicleID);
+	if (!bsData.Read(VehicleID)) return;
 	bsData.Read(fX);
 	bsData.Read(fY);
 	bsData.Read(fZ);
@@ -1394,7 +1397,7 @@ void ScrSetVehicleZAngle(RPCParameters* rpcParams)
 	VEHICLEID VehicleID;
 	float fAngle;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(VehicleID);
+	if (!bsData.Read(VehicleID)) return;
 	bsData.Read(fAngle);
 
 	CVehiclePool* pVehiclePool = pNetGame->GetVehiclePool();
@@ -1415,7 +1418,7 @@ void ScrSetVehicleParams(RPCParameters* rpcParams)
 	uint8_t byteObjective;
 	uint8_t byteDoorsLocked;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(VehicleID);
+	if (!bsData.Read(VehicleID)) return;
 	bsData.Read(byteObjective);
 	bsData.Read(byteDoorsLocked);
 
@@ -1518,7 +1521,7 @@ void ScrLinkVehicleToInterior(RPCParameters* rpcParams)
 	VEHICLEID VehicleID;
 	uint8_t byteInterior;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(VehicleID);
+	if (!bsData.Read(VehicleID)) return;
 	bsData.Read(byteInterior);
 
 	CVehiclePool* pVehiclePool = pNetGame->GetVehiclePool();
@@ -1536,7 +1539,7 @@ void ScrSetPlayerArmour(RPCParameters* rpcParams)
 
 	float fArmour;
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
-	bsData.Read(fArmour);
+	if (!bsData.Read(fArmour)) return;
 	pLocalPlayer->GetPlayerPed()->SetArmour(fArmour);
 }
 // 0.3.7
@@ -1662,7 +1665,7 @@ void ScrPlayAudioStream(RPCParameters* rpcParams)
 	RakNet::BitStream bsData(Data, (iBitLength / 8) + 1, false);
 	memset(szUrl, 0, sizeof(szUrl));
 
-	bsData.Read(byteUrlLen);
+	if (!bsData.Read(byteUrlLen)) return;
 	bsData.Read(szUrl, byteUrlLen);
 	bsData.Read(fX);
 	bsData.Read(fY);
@@ -1745,7 +1748,7 @@ void RegisterScriptRPCs(RakClientInterface *pRakClient)
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ScrToggleWidescreen, ScrToggleWidescreen);
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ScrSetVehicleTireStatus, ScrSetVehicleTireDamageStatus);
 	// RPC_150 ???
-	// RPC_92 ???
+	// RPC_92 is the parked alias id for RPC_ScrSelectTextDraw, which is never registered
 	// RPC_ScrPlayCrimeReport
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ScrSetSpawnInfo, ScrSetSpawnInfo);
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ScrSetPlayerTeam, ScrSetPlayerTeam);
@@ -1786,6 +1789,8 @@ void RegisterScriptRPCs(RakClientInterface *pRakClient)
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ScrRemoveBuilding, ScrRemoveBuilding);
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ScrAttachCameraToObject, AttachCameraToObject);
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ScrInterpolateCamera, ScrInterpolateCamera);
+	// "SelectTextDraw" arrives as id 83 on the wire, so it is registered on that id.
+	// RPC_ScrSelectTextDraw is an unused alias parked on 92 and must not be registered here.
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ClickTextDraw, ScrSelectTextDraw);
 	pRakClient->RegisterAsRemoteProcedureCall(&RPC_ScrSetObjectMaterial, ScrSetObjectMaterial);
 	// RPC_ScrObjectNoCameraCol

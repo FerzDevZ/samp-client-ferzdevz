@@ -5,10 +5,9 @@ import java.nio.charset.StandardCharsets;
 /**
  * SA-MP server query, the "info" answer only.
  *
- * <p>The request is the twelve byte header the server expects: the literal {@code SAMP}, the four
- * address bytes and the port, followed by {@code i}. The answer repeats the header with {@code i}
- * as the opcode and then carries the lock flag, the player counts and three length prefixed
- * strings.
+ * <p>The request is the eleven byte header the server expects: the literal {@code SAMP}, the four
+ * address bytes, the port and the {@code i} opcode at index 10. The answer repeats that header and
+ * then carries the lock flag, the player counts and three length prefixed strings.
  *
  * <p>Kept free of Android imports so {@code bin/self-test.sh} can parse a recorded answer on the
  * JVM instead of needing a phone to prove the offsets are right.
@@ -56,7 +55,7 @@ public final class ServerQuery {
         if (port < 1 || port > 65535) {
             throw new IllegalArgumentException("port out of range");
         }
-        byte[] out = new byte[HEADER_LENGTH + 1];
+        byte[] out = new byte[HEADER_LENGTH];
         out[0] = 'S';
         out[1] = 'A';
         out[2] = 'M';
@@ -65,7 +64,6 @@ public final class ServerQuery {
         out[8] = (byte) (port & 0xFF);
         out[9] = (byte) ((port >> 8) & 0xFF);
         out[10] = 'i';
-        out[11] = 'i';
         return out;
     }
 

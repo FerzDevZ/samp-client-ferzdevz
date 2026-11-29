@@ -17,14 +17,14 @@ Semua baris di bawah dijalankan di mesin ini, bukan diasumsikan.
 | Item | Kondisi |
 |---|---|
 | `libsamp.so` arm64-v8a dari source | **ya**, 3,5 MB, 0 warning |
-| APK debug | **ya**, 37 MB, `com.ferzdevzgta.game`, label `SA-MP FerzDevZ`, versionName `0.4.0` |
+| APK debug | **ya**, 38 MB, `com.ferzdevzgta.game`, label `SA-MP FerzDevZ`, versionName `0.5.0` |
 | Rebuild bersih tanpa cache | **ya**, 2m08s, 0 warning |
 | Telemetri | **dihapus**, Firebase, AppLovin, Splunk; APK 43 MB → 37 MB |
 | `libsamp.so` terbangun tanpa binary Rockstar | **ya**, 10s, inilah yang dijalankan CI |
 | Data game | **tidak ada di repo ini**, aplikasi mengunduhnya dari hostmu sendiri, lihat [docs/id/DATA.md](docs/id/DATA.md) |
 | Setup data di HP | **ada**, pilih varian, verifikasi SHA-256, unduh dengan resume, bagikan log |
 | APK di GitHub Release | **tidak**, APK membawa `libGame.so` milik Rockstar, lihat [docs/id/LEGAL.md](docs/id/LEGAL.md) |
-| Tulis ulang wrapper | **berjalan**, 20 dari 21 file, tinggal `GameThread`, sisanya dilaporkan `bin/oswrapper-audit.sh`, namanya dijaga `bin/wrapper-pins.sh` dan `bin/jni-pins.py` |
+| Tulis ulang wrapper | **berjalan**, 20 dari 22 file sudah ditulis ulang (3247 baris), sisa 2 file turunan (`GameThread.java`, `input/GamepadInput.java`, 1353 baris), sisanya dilaporkan `bin/oswrapper-audit.sh`, namanya dijaga `bin/wrapper-pins.sh` dan `bin/jni-pins.py` |
 | Patch di HP | **ya**, `bin/patch-termux.sh` dengan apksigner, tanpa binary SDK |
 | Memilih server | **ya**, `ServerBrowserActivity` menulis `SAMP/settings.ini` dari `SAMP/servers.txt`, tanpa edit manual |
 | Bahasa | **ya**, Indonesia atau Inggris, dipilih di dalam aplikasi, disimpan di `ui_language`, `bin/self-test.sh strings` menolak kalau kedua file resource berbeda |
@@ -52,8 +52,8 @@ mesinmu dari APK game yang kamu miliki:
 ```bash
 bin/android-build.sh framework        # 1. separuh yang boleh diterbitkan -> dist/samp-client-framework.apk (28 MB)
 bin/patch-apk.sh --gta-apk GTA.apk \
-                 --out dist/samp-client-0.4.0.apk      # 2. tambah libGame.so, realign, tanda tangan ulang (37 MB)
-adb install -r dist/samp-client-0.4.0.apk              # 3. pasang
+                 --out dist/samp-client-0.5.0.apk      # 2. tambah libGame.so, realign, tanda tangan ulang (35 MB)
+adb install -r dist/samp-client-0.5.0.apk              # 3. pasang
 adb push cache/full/. /storage/emulated/0/GTA/         # 4. aset, kalau tidak aplikasi tertutup saat dibuka
 ```
 
@@ -82,12 +82,12 @@ bin/android-build.sh native     # libsamp.so saja, 3,5 MB, inilah yang dijalanka
 | `bin/build-cache.sh …` | tree aset lengkap dan cocok dengan manifest SHA-256 |
 | `bin/build-cache.sh --verify` | cache yang ada identik byte-per-byte dengan manifest-nya |
 | `bin/patch-apk.sh` | APK hasil rakitan bisa dipasang: kedua library native stored, aligned, signature valid |
-| `bin/self-test.sh` | parsing manifest, downloader terhadap server HTTP lokal, rotasi log, editor INI, round trip cache, dan penolakan patcher, 15 cek, tanpa HP |
+| `bin/self-test.sh` | parsing manifest, downloader terhadap server HTTP lokal, rotasi log, editor INI, round trip cache, dan penolakan patcher, 37 cek (3 skip dengan alasan tercetak di mesin tanpa apksigner, kelas hasil build, atau `libGame.so`), tanpa HP |
 
 ## Struktur
 
 ```
-client/     source klien (1322 file), lihat client/README.md
+client/     source klien (1348 file), lihat client/README.md
 bin/        gate build, fetch blob, dan cache, lihat bin/README.md
 docs/       arsitektur, build, data, legal, operasional, selisih upstream
 .github/    CI: mengompilasi libsamp.so, menolak mengirim binary proprietary

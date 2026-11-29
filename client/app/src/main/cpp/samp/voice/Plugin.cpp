@@ -1,6 +1,7 @@
 #include "../main.h"
 #include "../gui/gui.h"
 #include "../game/game.h"
+#include "../settings.h"
 
 #include "Plugin.h"
 
@@ -22,6 +23,33 @@
 
 extern UI* pUI;
 extern CGame* pGame;
+extern CSettings* pSettings;
+
+namespace
+{
+    // Single gate for the [gui] VoiceChatEnable setting. Every path that can
+    // power the microphone up (record init, startRecord from the server, the
+    // PTT button) goes through here, so a player who disabled voice chat never
+    // gets a live microphone. Logs once per enable/disable edge, not per tick.
+    bool VoiceChatAllowed() noexcept
+    {
+        static bool rejectedLogged { false };
+
+        if (pSettings != nullptr && pSettings->Get().bVoiceChatEnable)
+        {
+            rejectedLogged = false;
+            return true;
+        }
+
+        if (!rejectedLogged)
+        {
+            LogVoice("[sv:inf:plugin] : voice chat disabled in settings, microphone stays off");
+            rejectedLogged = true;
+        }
+
+        return false;
+    }
+}
 
 bool Plugin::OnPluginLoad() noexcept
 {
@@ -125,7 +153,7 @@ void Plugin::MainLoop()
     if (MicroIcon::IsShowed()) {
         if (MicType == 1) {
             if (!Plugin::muteStatus) {
-                if (PluginConfig::GetMicroEnable()) {
+                if (PluginConfig::GetMicroEnable() && VoiceChatAllowed()) {
                     VoiceButton* vbutton = pUI->voicebutton();
                     if (vbutton->recording() && Plugin::recordStatus == 0) {
                         if (!Plugin::recordBusy)
@@ -177,10 +205,15 @@ void Plugin::MainLoop()
 
             if (!Plugin::muteStatus)
             {
-                if (ImGui::ImageButton(Plugin::recordStatus ? (ImTextureID)MicroIcon::tActiveIcon->raster :
-                    (ImTextureID)MicroIcon::tPassiveIcon->raster, vecButSize))
+                // tActiveIcon is never assigned by MicroIcon::Init(), so fall back
+                // to the passive texture instead of dereferencing a null RwTexture.
+                RwTexture* micButtonTexture = (Plugin::recordStatus && MicroIcon::tActiveIcon != nullptr)
+                    ? MicroIcon::tActiveIcon : MicroIcon::tPassiveIcon;
+
+                if (micButtonTexture != nullptr &&
+                    ImGui::ImageButton((ImTextureID)micButtonTexture->raster, vecButSize))
                 {
-                    if (PluginConfig::GetMicroEnable())
+                    if (PluginConfig::GetMicroEnable() && VoiceChatAllowed())
                     {
                         if (!Plugin::recordStatus)
                         {
@@ -220,7 +253,8 @@ void Plugin::MainLoop()
             }
             else
             {
-                if (ImGui::ImageButton((ImTextureID)MicroIcon::tMutedIcon->raster, vecButSize))
+                if (MicroIcon::tMutedIcon != nullptr &&
+                    ImGui::ImageButton((ImTextureID)MicroIcon::tMutedIcon->raster, vecButSize))
                 {
                     // ~ none
                 }
@@ -236,6 +270,19 @@ void Plugin::MainLoop()
         }
     }
    
+    // Voice chat disabled (at start or toggled off at runtime): never encode or
+    // send a frame, and close any recording the UI left open.
+    if(!VoiceChatAllowed())
+    {
+        if(Plugin::recordStatus)
+        {
+            Plugin::recordStatus = false;
+            Record::StopRecording();
+        }
+
+        return;
+    }
+
     uint8_t frameBuffer[Network::kMaxVoiceDataSize];
     if(const auto frameSize = Record::GetFrame(frameBuffer, sizeof(frameBuffer)))
     {
@@ -265,6 +312,15 @@ void Plugin::PluginConnectHandler(SV::ConnectPacket& connectStruct)
 bool Plugin::PluginInitHandler(const SV::PluginInitPacket& initPacket)
 {
     Plugin::muteStatus = initPacket.mute;
+
+    // The server asked us to bring the record module up, but voice chat is off
+    // locally: no Record::Init -> no BASS_RecordInit, no record stream.
+    if(!VoiceChatAllowed())
+    {
+        Plugin::recordStatus = false;
+        Plugin::recordBusy = false;
+        return true;
+    }
 
     if(!Record::Init(initPacket.bitrate))
     {
@@ -305,6 +361,11 @@ void Plugin::ControlPacketHandler(const ControlPacket& controlPacket)
             LogVoice("[sv:dbg:plugin:startrecord]");
 
             if(Plugin::muteStatus) break;
+
+            // Server-driven startRecord must not open the microphone when the
+            // player disabled voice chat: Record::StartRecording() would hit
+            // BASS_ChannelPlay on a recording channel the user never wanted.
+            if(!VoiceChatAllowed()) break;
 
             Plugin::recordBusy = true;
             Plugin::recordStatus = true;

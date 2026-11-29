@@ -1,4 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  TLS only. The one Java HTTP client is CacheDownloader (plain HttpURLConnection), and the endpoint
+  the app documents for users is https (GTA/SAMP/settings.ini -> [download] url), so cleartext is
+  refused by default instead of allowed globally. A user who pins an http:// mirror now gets a
+  visible IOException on the Sync screen instead of a silent plaintext download of game data.
+  Not affected: the SA-MP server connection (UDP/RakNet) and in-game radio (BASS opens its own
+  sockets in native code, which this policy does not govern).
+-->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="true" />
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
 </network-security-config>

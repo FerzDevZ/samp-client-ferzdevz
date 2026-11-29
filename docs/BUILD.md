@@ -53,7 +53,15 @@ Measured on this machine (openjdk 17.0.21.1, NDK r26c, cmake 3.22.1):
 | `clean` (full) | 2m08s–2m50s | APK 36 MB, `libsamp.so` 3.5 MB, 0 warnings |
 | `native` | 10s | `libsamp.so` 3.5 MB |
 
-"0 warnings" is a literal `grep -ci 'warning:'` over the build log returning 0.
+"0 warnings" used to be a literal `grep -ci 'warning:'` over a build that passed `-w`, so it
+measured nothing. `samp/CMakeLists.txt` now compiles with `-Wall -Wextra`, and
+`bin/android-build.sh` counts distinct diagnostics under `cpp/samp/` (gradle's `C/C++: `
+prefix stripped, `file:line:message` collapsed) and compares them with `client/warn-baseline.txt`.
+
+The first honest run measured **475** distinct warnings, almost all in a handful of headers
+(`game/scripting.h`, `game/Core/Vector.h`, `game/common.h`). The baseline is a ratchet: the build
+fails when the number rises, and the number may only be lowered. `SAMP_WARN_BUDGET=N` overrides it
+for a known-debt run. A build that recompiles nothing reports 0 because nothing was diagnosed.
 
 ## Output
 
@@ -96,4 +104,4 @@ Rockstar's binary. See [LEGAL.md](LEGAL.md).
 | gradle property silently ignored | last line of `gradle.properties` has no newline and the next append glues to it | the gate appends a newline first |
 | `./gradlew: Permission denied` | git stores no exec bit for it | the gate chmods it |
 | build "passes" but APK has no native libs | gradle exit code is not evidence | the gate inspects the APK |
-| APK installs then crashes on `dlopen` of `libGame.so` | AGP wrote `extractNativeLibs="false"` but left the library at a non-page offset, so the loader mmaps it at a bad alignment | every APK this script finishes is `zipalign -p 4` plus re-signed with the patcher key, and `bin/apk-verify.py` proves the offset |
+| APK installs then crashes on `dlopen` of `libGame.so` | AGP wrote `extractNativeLibs="false"` but left the library at a non-page offset, so the loader mmaps it at a bad alignment | every APK this script finishes is `zipalign -P 16` (16 KB page) plus re-signed with the patcher key, and `bin/apk-verify.py --align 16384` proves the offset |

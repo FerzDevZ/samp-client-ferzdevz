@@ -140,7 +140,11 @@ int RPC_ScrUpdate3DTextLabel = 58;
 int RPC_ScrInterpolateCamera = 82;
 int RPC_ScrRemoveBuilding = 43;
 int RPC_ScrSetObjectMaterial = 84;
-int RPC_ScrSelectTextDraw = 83;
+// 83 is used on the wire by both directions: RPC_ClickTextDraw (client -> server) and
+// the server -> client "SelectTextDraw". One flat id table cannot hold two entries for
+// 83, so this alias is parked on the unused id 92 and is never registered; the live
+// handler for the incoming 83 is registered as RPC_ClickTextDraw on purpose.
+int RPC_ScrSelectTextDraw = 92;
 int RPC_ScrSetVehicleTireStatus = 98;
 int RPC_ScrSetArmedWeapon = 67;
 int RPC_ScrSetActorFacingAngle = 175;

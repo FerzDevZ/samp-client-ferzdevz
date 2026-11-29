@@ -3,6 +3,15 @@
 # Android SDK build: every check runs on synthetic input and exits non-zero on the
 # first real failure.
 #
+#   SELF_TEST_STRICT=1         every skip is a failure
+#   SELF_TEST_STRICT=jvm,jni   a skip in those sections is a failure
+#
+# Sections that need something this machine may not have (apksigner, compiled
+# classes, libGame.so) print `skip` instead of failing. A skip still counts as
+# uncovered, so the summary always reports it and the exit status stays 0 only
+# when nothing is broken. CI sets SELF_TEST_STRICT for the sections the runner
+# is expected to cover, so a silent gap cannot pass as green there.
+#
 #   bin/self-test.sh          run everything
 #   bin/self-test.sh jvm      only the JVM unit tests
 #   bin/self-test.sh cache    only the cache builder round trip
@@ -22,16 +31,43 @@ cd "$ROOT"
 
 pass=0
 fail=0
+skipped=0
+CUR_SECTION=""
 ok()   { pass=$((pass + 1)); printf '  ok   %s\n' "$*"; }
 bad()  { fail=$((fail + 1)); printf '  FAIL %s\n' "$*"; }
-head_() { printf '\n== %s ==\n' "$*"; }
+head_() { CUR_SECTION="$1"; printf '\n== %s ==\n' "$2"; }
+
+# A skip is an uncovered contract, not a pass. It is always counted in the summary;
+# SELF_TEST_STRICT makes it fatal for the named section (or for every section when
+# set to 1/true/all). CI uses the list form so the runner cannot go red over a
+# toolchain it was never given (apksigner, libGame.so).
+strict_section() {
+  local mode="${SELF_TEST_STRICT:-}"
+  [ -n "$mode" ] || return 1
+  case "$mode" in
+    1|true|TRUE|yes|all) return 0 ;;
+  esac
+  case ",$mode," in
+    *",$CUR_SECTION,"*) return 0 ;;
+  esac
+  return 1
+}
+skip() {
+  if strict_section; then
+    printf '  FAIL %s (skipped, SELF_TEST_STRICT=%s forbids it)\n' "$*" "$SELF_TEST_STRICT"
+    fail=$((fail + 1))
+  else
+    printf '  skip  %s\n' "$*"
+    skipped=$((skipped + 1))
+  fi
+}
 
 JAVA_BIN="${JAVA_HOME:+$JAVA_HOME/bin/}java"
 JAVAC_BIN="${JAVA_HOME:+$JAVA_HOME/bin/}javac"
 command -v "$JAVA_BIN" >/dev/null || { echo "FAIL: no java (set JAVA_HOME)" >&2; exit 1; }
 
 run_jvm() {
-  head_ "jvm unit tests"
+  head_ jvm "jvm unit tests"
   local out
   out="$(mktemp -d)"
   local srcs
@@ -61,7 +97,7 @@ run_jvm() {
 }
 
 run_cache() {
-  head_ "cache builder round trip"
+  head_ cache "cache builder round trip"
   local tmp
   tmp="$(mktemp -d)"
 
@@ -125,7 +161,7 @@ run_cache() {
 }
 
 run_patcher() {
-  head_ "patcher argument contract"
+  head_ patcher "patcher argument contract"
   local tmp
   tmp="$(mktemp -d)"
   mkdir -p "$tmp/empty"
@@ -148,8 +184,18 @@ run_patcher() {
   expects_fail "no --out" --gta-split-dir "$tmp/empty"
 
   # apk-verify must report a missing entry as a failure, not die with a Python traceback: the
-  # framework APK has no libGame.so on purpose and the build asks about it.
-  if python3 ./bin/apk-verify.py --apk "$ROOT/dist/samp-client-framework.apk" >"$tmp/v.log" 2>&1; then
+  # framework APK has no libGame.so on purpose and the build asks about it. The fixture is
+  # built here, not read from dist/, so the check runs on a clean checkout instead of
+  # depending on whatever the last local build left behind.
+  python3 - "$tmp/framework.apk" <<'PYEOF'
+import sys, zipfile
+manifest = b"\x03\x00\x08\x00" + b"com.ferzdevzgta.game" + b"\x00" * 16
+elf = b"\x7fELF\x02\x01\x01" + b"\x00" * 11 + b"\xb7\x00" + b"\x00" * 4096
+with zipfile.ZipFile(sys.argv[1], "w", zipfile.ZIP_STORED) as z:
+    z.writestr("AndroidManifest.xml", manifest)
+    z.writestr("lib/arm64-v8a/libsamp.so", elf)
+PYEOF
+  if python3 ./bin/apk-verify.py --apk "$tmp/framework.apk" >"$tmp/v.log" 2>&1; then
     bad "apk-verify accepted a framework with no libGame.so"
   elif grep -qi "traceback" "$tmp/v.log"; then
     bad "apk-verify crashed instead of reporting the missing entry"
@@ -163,9 +209,9 @@ run_patcher() {
 }
 
 run_termux() {
-  head_ "on-phone patcher"
+  head_ termux "on-phone patcher"
   if ! command -v apksigner >/dev/null 2>&1; then
-    printf '  skip  apksigner not on PATH, so the signing path is not covered here\n'
+    skip "apksigner not on PATH, so the signing path is not covered here"
     return 0
   fi
   local tmp
@@ -218,10 +264,10 @@ PYEOF
 }
 
 run_pins() {
-  head_ "wrapper names the engine looks up"
+  head_ pins "wrapper names the engine looks up"
   local classes="client/app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes"
   if [ ! -d "$classes" ]; then
-    printf '  skip  no compiled classes yet (cd client && ./gradlew :app:assembleDebug)\n'
+    skip "no compiled classes yet (cd client && ./gradlew :app:assembleDebug)"
     return 0
   fi
   if ./bin/wrapper-pins.sh --classes "$classes" >"${TMPDIR:-/tmp}/pins.log" 2>&1; then
@@ -244,11 +290,11 @@ run_pins() {
 }
 
 run_jni() {
-  head_ "natives against the library symbols"
+  head_ jni "natives against the library symbols"
   local so="client/app/src/main/jniLibs/arm64-v8a/libGame.so"
   local src="client/app/src/main/java/com/rockstargames/oswrapper"
   if [ ! -f "$so" ] || ! command -v nm >/dev/null 2>&1; then
-    printf '  skip  needs libGame.so and nm (bin/fetch-blobs.sh)\n'
+    skip "needs libGame.so and nm (bin/fetch-blobs.sh)"
     return 0
   fi
   if ./bin/jni-pins.py --library "$so" --source "$src" >"${TMPDIR:-/tmp}/jni.log" 2>&1; then
@@ -272,7 +318,7 @@ run_jni() {
 }
 
 run_strings() {
-  head_ "translation parity"
+  head_ strings "translation parity"
   if python3 - <<'PY'
 import re
 import sys
@@ -326,7 +372,7 @@ PY
 }
 
 run_contrast() {
-  head_ "palette contrast"
+  head_ contrast "palette contrast"
   local out
   if out="$(python3 bin/ui-contrast.py 2>&1)"; then
     ok "$out"
@@ -337,7 +383,7 @@ run_contrast() {
 }
 
 run_icons() {
-  head_ "launcher icon wiring"
+  head_ icons "launcher icon wiring"
   local out
   if out="$(python3 bin/icon-check.py 2>&1)"; then
     ok "$out"
@@ -363,7 +409,7 @@ run_icons() {
 }
 
 run_guide() {
-  head_ "offline guide bridge"
+  head_ guide "offline guide bridge"
   if python3 bin/guide-check.py >"${TMPDIR:-/tmp}/guide.log" 2>&1; then
     ok "$(cat "${TMPDIR:-/tmp}/guide.log")"
   else
@@ -384,7 +430,7 @@ run_guide() {
 }
 
 run_hud() {
-  head_ "in-game hud editor"
+  head_ hud "in-game hud editor"
   if python3 bin/hud-check.py >"${TMPDIR:-/tmp}/hud.log" 2>&1; then
     ok "entry point, load order, frame order, own ini section"
   else
@@ -413,7 +459,7 @@ run_hud() {
 }
 
 run_artconfig() {
-  head_ "0.3.DL artconfig"
+  head_ artconfig "0.3.DL artconfig"
   local tmp
   tmp="$(mktemp -d)"
   mkdir -p "$tmp/models"
@@ -456,7 +502,7 @@ INI
 }
 
 run_staleness() {
-  head_ "stale framework guard"
+  head_ staleness "stale framework guard"
   local tmp
   tmp="$(mktemp -d)"
   mkdir -p "$tmp/src/com/x" "$tmp/dist"
@@ -534,5 +580,10 @@ case "${1:-all}" in
   *)       echo "usage: $0 [all|jvm|strings|contrast|icons|guide|hud|artconfig|staleness|cache|patcher|termux|pins|jni]" >&2; exit 2 ;;
 esac
 
-printf '\n%d passed, %d failed\n' "$pass" "$fail"
+if [[ $skipped -gt 0 ]]; then
+  printf '\n%d passed, %d failed, %d skipped\n' "$pass" "$fail" "$skipped"
+  printf 'skipped checks are not proven, each reason is listed above\n'
+else
+  printf '\n%d passed, %d failed\n' "$pass" "$fail"
+fi
 [[ $fail -eq 0 ]] || exit 1

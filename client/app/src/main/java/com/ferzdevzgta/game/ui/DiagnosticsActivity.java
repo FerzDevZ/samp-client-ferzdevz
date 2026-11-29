@@ -28,6 +28,8 @@ import com.ferzdevzgta.game.servers.ServerEndpoint;
 import com.ferzdevzgta.game.ui.dialog.DialogManager;
 
 import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -41,13 +43,33 @@ import java.util.List;
  * the five JNI entry points the client calls, the data tree, the manifest and the connection
  * settings. The report can be copied or shared, which is the difference between a bug report that
  * can be acted on and one that cannot.
+ *
+ * <p>The gathering runs on one worker thread and lands on the UI in a single post. It used to run
+ * in {@code onCreate}: a walk of up to 20 000 files, the whole log read twice and a manifest parse
+ * on the main thread, repeated on every rotation, which is an ANR waiting for a slow SD card.
  */
 public class DiagnosticsActivity extends AppCompatActivity {
 
     private static final String GTA_ROOT = "/storage/emulated/0/GTA";
     private static final int WALK_LIMIT = 20000;
 
+    /**
+     * How much of logcat.txt is read. The log is capped at 2 MiB and a crash is the last thing
+     * written before the process dies, so the newest block is inside the tail. Reading the whole
+     * file once here beats reading it twice on the main thread.
+     */
+    private static final int TAIL_BYTES = 256 * 1024;
+
     private final List<String> report = new ArrayList<>();
+
+    private LinearLayout card;
+    private LinearLayout pillSlot;
+    private LinearLayout crashSlot;
+    private TextView tailView;
+    private File log;
+
+    /** Set when the Activity is gone; the worker may still finish, but must not touch views. */
+    private volatile boolean stopped;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -55,6 +77,13 @@ public class DiagnosticsActivity extends AppCompatActivity {
         Ui.paintWindow(this);
         setContentView(buildUi());
         Ui.applyInsets(this, findViewById(android.R.id.content));
+        scan();
+    }
+
+    @Override
+    protected void onDestroy() {
+        stopped = true;
+        super.onDestroy();
     }
 
     private ScrollView buildUi() {
@@ -65,67 +94,13 @@ public class DiagnosticsActivity extends AppCompatActivity {
         Ui.gap(this, root, 6);
         root.addView(Ui.subtitle(this, getString(R.string.diag_intro)));
 
-        int passed = 0;
-        int total = 0;
-
         Ui.gap(this, root, 18);
-        LinearLayout card = Ui.card(this);
-
-        total++;
-        String version = versionText();
-        passed += addCheck(card, R.string.diag_check_app, version != null, orMissing(version));
-
-        total++;
-        String nativeLibs = nativeLibraryText();
-        boolean nativeOk = nativeLibs.contains("2/2");
-        passed += addCheck(card, R.string.diag_check_native, nativeOk, nativeLibs);
-
-        total++;
-        int entryPoints = jniEntryPoints();
-        passed += addCheck(card, R.string.diag_check_jni, entryPoints == 5, entryPoints + "/5");
-
-        total++;
-        long[] dataTree = countTree(new File(GTA_ROOT, "data"));
-        boolean dataOk = dataTree[0] > 0;
-        passed += addCheck(card, R.string.diag_check_data, dataOk,
-                dataTree[0] + " files, " + Report.bytes(dataTree[1]));
-
-        total++;
-        String manifest = manifestText();
-        passed += addCheck(card, R.string.diag_check_manifest, !manifest.isEmpty(),
-                manifest.isEmpty() ? getString(R.string.diag_missing) : manifest);
-
-        total++;
-        ServerEndpoint target = GameConfig.readServer();
-        boolean targetOk = target != null && !"127.0.0.1".equals(target.host());
-        passed += addCheck(card, R.string.diag_check_settings, targetOk,
-                targetOk ? target.address() : getString(R.string.diag_none));
-
-        File log = new File(GTA_ROOT, "logcat.txt");
-        total++;
-        passed += addCheck(card, R.string.diag_check_log, log.isFile(),
-                log.isFile() ? Report.bytes(log.length()) : getString(R.string.diag_missing));
-
-        // A native crash never reaches the Java handler, so the marker file is the only evidence
-        // that the previous game session did not close on purpose.
-        long unfinished = SessionGuard.unfinishedSince(new File(GameConfig.SAMP_DIR),
-                android.os.Process.myPid());
-        total++;
-        boolean sessionOk = unfinished < 0L;
-        passed += addCheck(card, R.string.diag_check_session, sessionOk,
-                sessionOk ? getString(R.string.diag_session_clean)
-                        : getString(R.string.diag_session_unfinished, timeText(unfinished)));
-
-        String lastCrash = CrashHandler.lastCrash(log);
-        total++;
-        passed += addCheck(card, R.string.diag_check_crash, lastCrash.isEmpty(),
-                lastCrash.isEmpty() ? getString(R.string.diag_none) : firstLine(lastCrash, 2));
-
+        card = Ui.card(this);
         root.addView(card, Ui.fill());
 
         Ui.gap(this, root, 14);
-        root.addView(Ui.pill(this, Report.summary(passed, total),
-                passed == total ? Ui.OK : Ui.WARN));
+        pillSlot = Ui.column(this);
+        root.addView(pillSlot, Ui.fill());
 
         Ui.gap(this, root, 18);
         LinearLayout actions = Ui.row(this);
@@ -149,28 +124,141 @@ public class DiagnosticsActivity extends AppCompatActivity {
         root.addView(bug, Ui.fill());
         root.addView(Ui.label(this, getString(R.string.report_discord_note)), Ui.fill(8, this));
 
-        if (!lastCrash.isEmpty()) {
-            Ui.gap(this, root, 18);
-            root.addView(Ui.section(this, getString(R.string.diag_crash_title)));
-            Ui.gap(this, root, 8);
-            LinearLayout crashCard = Ui.card(this);
-            TextView crashText = Ui.mono(this, lastCrash);
-            crashText.setTextColor(Ui.ERR);
-            crashText.setTextIsSelectable(true);
-            crashCard.addView(crashText, Ui.fill());
-            root.addView(crashCard, Ui.fill());
-        }
+        // Filled by render() once the scan is done; it stays in the same place in the column.
+        crashSlot = Ui.column(this);
+        root.addView(crashSlot, Ui.fill());
 
         Ui.gap(this, root, 18);
         root.addView(Ui.section(this, getString(R.string.diag_log_title)));
         Ui.gap(this, root, 8);
-        TextView tail = Ui.mono(this, tailText(log));
-        tail.setTextIsSelectable(true);
+        tailView = Ui.mono(this, "");
+        tailView.setTextIsSelectable(true);
         LinearLayout logCard = Ui.card(this);
-        logCard.addView(tail, Ui.fill());
+        logCard.addView(tailView, Ui.fill());
         root.addView(logCard, Ui.fill());
 
         return Ui.scroll(this, root);
+    }
+
+    /** One worker for the whole report, then one post to the UI. */
+    private void scan() {
+        log = new File(GTA_ROOT, "logcat.txt");
+        new Thread(() -> {
+            Snapshot snapshot = collect(log);
+            runOnUiThread(() -> {
+                if (stopped || isFinishing()) {
+                    return;
+                }
+                render(snapshot);
+            });
+        }, "diagnostics").start();
+    }
+
+    private Snapshot collect(File log) {
+        Snapshot s = new Snapshot();
+        s.version = versionText();
+        s.nativeLibs = nativeLibraryText();
+        s.entryPoints = jniEntryPoints();
+        s.dataTree = countTree(new File(GTA_ROOT, "data"));
+        readManifest(s);
+
+        ServerEndpoint target = GameConfig.readServer();
+        if (target != null) {
+            s.host = target.host();
+            s.address = target.address();
+        }
+
+        s.logPresent = log.isFile();
+        s.logLength = log.length();
+        // A native crash never reaches the Java handler, so the marker file is the only evidence
+        // that the previous game session did not close on purpose.
+        s.unfinishedSince = SessionGuard.unfinishedSince(new File(GameConfig.SAMP_DIR),
+                android.os.Process.myPid());
+
+        if (s.logPresent) {
+            try {
+                s.tail = readTail(log, TAIL_BYTES);
+            } catch (IOException unreadable) {
+                Log.w("Diagnostics", "log tail: " + unreadable.getMessage());
+                s.tailUnreadable = true;
+            }
+        }
+        s.lastCrash = crashFrom(s.tail);
+        return s;
+    }
+
+    private void render(Snapshot s) {
+        int passed = 0;
+        int total = 0;
+
+        total++;
+        passed += addCheck(card, R.string.diag_check_app, s.version != null, orMissing(s.version));
+
+        total++;
+        boolean nativeOk = s.nativeLibs.contains("2/2");
+        passed += addCheck(card, R.string.diag_check_native, nativeOk, s.nativeLibs);
+
+        total++;
+        passed += addCheck(card, R.string.diag_check_jni, s.entryPoints == 5, s.entryPoints + "/5");
+
+        total++;
+        boolean dataOk = s.dataTree[0] > 0;
+        passed += addCheck(card, R.string.diag_check_data, dataOk,
+                s.dataTree[0] + " files, " + Report.bytes(s.dataTree[1]));
+
+        total++;
+        String manifest = "";
+        if (s.manifestVariant != null) {
+            manifest = s.manifestError
+                    ? s.manifestVariant + ", " + getString(R.string.diag_unreadable)
+                    : s.manifestVariant + ", " + s.manifestEntries + " entries, "
+                            + Report.bytes(s.manifestBytes);
+        }
+        passed += addCheck(card, R.string.diag_check_manifest, !manifest.isEmpty(),
+                manifest.isEmpty() ? getString(R.string.diag_missing) : manifest);
+
+        total++;
+        boolean targetOk = s.host != null && !"127.0.0.1".equals(s.host);
+        passed += addCheck(card, R.string.diag_check_settings, targetOk,
+                targetOk ? s.address : getString(R.string.diag_none));
+
+        total++;
+        passed += addCheck(card, R.string.diag_check_log, s.logPresent,
+                s.logPresent ? Report.bytes(s.logLength) : getString(R.string.diag_missing));
+
+        total++;
+        boolean sessionOk = s.unfinishedSince < 0L;
+        passed += addCheck(card, R.string.diag_check_session, sessionOk,
+                sessionOk ? getString(R.string.diag_session_clean)
+                        : getString(R.string.diag_session_unfinished, timeText(s.unfinishedSince)));
+
+        total++;
+        passed += addCheck(card, R.string.diag_check_crash, s.lastCrash.isEmpty(),
+                s.lastCrash.isEmpty() ? getString(R.string.diag_none) : firstLine(s.lastCrash, 2));
+
+        pillSlot.removeAllViews();
+        pillSlot.addView(Ui.pill(this, Report.summary(passed, total),
+                passed == total ? Ui.OK : Ui.WARN));
+
+        if (!s.lastCrash.isEmpty()) {
+            Ui.gap(this, crashSlot, 18);
+            crashSlot.addView(Ui.section(this, getString(R.string.diag_crash_title)));
+            Ui.gap(this, crashSlot, 8);
+            LinearLayout crashCard = Ui.card(this);
+            TextView crashText = Ui.mono(this, s.lastCrash);
+            crashText.setTextColor(Ui.ERR);
+            crashText.setTextIsSelectable(true);
+            crashCard.addView(crashText, Ui.fill());
+            crashSlot.addView(crashCard, Ui.fill());
+        }
+
+        if (!s.logPresent) {
+            tailView.setText(getString(R.string.diag_none));
+        } else if (s.tailUnreadable) {
+            tailView.setText(getString(R.string.diag_unreadable));
+        } else {
+            tailView.setText(Report.tail(s.tail, 20));
+        }
     }
 
     private int addCheck(LinearLayout card, int labelRes, boolean ok, String value) {
@@ -263,22 +351,23 @@ public class DiagnosticsActivity extends AppCompatActivity {
     }
 
     /** "lite, 1234 entries" when either manifest is present. */
-    private String manifestText() {
+    private void readManifest(Snapshot s) {
         for (String variant : new String[]{"lite", "full"}) {
             File file = new File(GTA_ROOT, "manifest-" + variant + ".json");
             if (!file.isFile()) {
                 continue;
             }
+            s.manifestVariant = variant;
             try {
                 CacheManifest manifest = CacheManifest.parse(
                         new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
-                return variant + ", " + manifest.entries().size() + " entries, "
-                        + Report.bytes(manifest.totalBytes());
+                s.manifestEntries = manifest.entries().size();
+                s.manifestBytes = manifest.totalBytes();
             } catch (Exception e) {
-                return variant + ", " + getString(R.string.diag_unreadable);
+                s.manifestError = true;
             }
+            return;
         }
-        return "";
     }
 
     /** The first {@code count} lines of a block, for the one-line status row. */
@@ -297,19 +386,46 @@ public class DiagnosticsActivity extends AppCompatActivity {
         return out.toString();
     }
 
-    private String tailText(File log) {
-        if (!log.isFile()) {
-            return getString(R.string.diag_none);
-        }
-        try {
-            byte[] all = Files.readAllBytes(log.toPath());
-            String text = new String(all, StandardCharsets.UTF_8);
-            return Report.tail(text, 20);
-        } catch (Exception e) {
-            return getString(R.string.diag_unreadable);
+    /**
+     * The last {@code maxBytes} of a file, decoded once. Seeking from the end keeps a 2 MiB log
+     * from being copied into memory twice, and a partial first line is dropped so the output does
+     * not start with half a timestamp.
+     */
+    private static String readTail(File file, int maxBytes) throws IOException {
+        try (RandomAccessFile raf = new RandomAccessFile(file, "r")) {
+            long length = raf.length();
+            long start = Math.max(0L, length - maxBytes);
+            byte[] buf = new byte[(int) (length - start)];
+            raf.seek(start);
+            raf.readFully(buf);
+            String text = new String(buf, StandardCharsets.UTF_8);
+            if (start > 0) {
+                int nl = text.indexOf('\n');
+                if (nl >= 0) {
+                    text = text.substring(nl + 1);
+                }
+            }
+            return text;
         }
     }
 
+    /**
+     * The newest crash block within text already in memory. Same markers as
+     * {@link CrashHandler#lastCrash}, but that one re-reads the whole file and this screen has
+     * already read the tail.
+     */
+    private static String crashFrom(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
+        int start = text.lastIndexOf(CrashHandler.MARKER);
+        if (start < 0) {
+            return "";
+        }
+        String block = text.substring(start);
+        int end = block.indexOf(CrashHandler.END);
+        return end < 0 ? block.trim() : block.substring(0, end + CrashHandler.END.length()).trim();
+    }
 
     /** "11 Feb 14:22", the phone's own zone, because a start time is read by a person. */
     private String timeText(long epochMillis) {
@@ -361,5 +477,25 @@ public class DiagnosticsActivity extends AppCompatActivity {
         } catch (Exception e) {
             Log.e("Diagnostics", "share: " + e.getMessage());
         }
+    }
+
+    /** Everything the worker read, carried to the UI thread in one object. */
+    private static final class Snapshot {
+        String version;
+        String nativeLibs = "";
+        int entryPoints;
+        long[] dataTree = new long[]{0, 0};
+        String manifestVariant;
+        boolean manifestError;
+        int manifestEntries;
+        long manifestBytes;
+        String host;
+        String address;
+        boolean logPresent;
+        long logLength;
+        long unfinishedSince = -1L;
+        String tail = "";
+        boolean tailUnreadable;
+        String lastCrash = "";
     }
 }

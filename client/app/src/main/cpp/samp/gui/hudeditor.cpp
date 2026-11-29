@@ -20,7 +20,7 @@ constexpr ImU32 kIdle = IM_COL32(243, 238, 230, 150);
 constexpr ImU32 kWash = IM_COL32(11, 17, 27, 170);
 
 struct Target {
-    const char* key;    // written as [hud] key = "x,y"
+    const char* key;    // written as [hud] key = "fx,fy", a fraction of the display
     const char* label;  // shown above the handle
     Widget* widget;
     ImVec2 fallback;    // the position UI::initialize gives the widget
@@ -74,30 +74,6 @@ const char* HudEditor::SettingsPath()
     return kIni;
 }
 
-bool HudEditor::ParsePair(const std::string& text, float* x, float* y)
-{
-    if (!x || !y) return false;
-    size_t comma = text.find(',');
-    if (comma == std::string::npos) return false;
-    try {
-        float parsedX = std::stof(text.substr(0, comma));
-        float parsedY = std::stof(text.substr(comma + 1));
-        if (!(parsedX == parsedX) || !(parsedY == parsedY)) return false; // NaN
-        *x = parsedX;
-        *y = parsedY;
-        return true;
-    } catch (...) {
-        return false;
-    }
-}
-
-std::string HudEditor::FormatPair(float x, float y)
-{
-    char buffer[64];
-    snprintf(buffer, sizeof(buffer), "%.1f,%.1f", x, y);
-    return std::string(buffer);
-}
-
 void HudEditor::Load()
 {
     buildTargets();
@@ -108,15 +84,24 @@ void HudEditor::Load()
         Log("HudEditor: no readable settings.ini, keeping built-in positions");
         return;
     }
+
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    bool migrated = false;
     for (int i = 0; i < g_targetCount; i++) {
         Target& target = g_targets[i];
         if (!visibleWidget(target)) continue;
         std::string raw = reader.Get(kSection, target.key, "");
-        float x = 0.0f;
-        float y = 0.0f;
-        if (ParsePair(raw, &x, &y)) {
-            target.widget->setPosition(ImVec2(x, y));
-        }
+        StoredPos stored;
+        if (!DecodePair(raw, display.x, display.y, &stored)) continue;
+        if (stored.legacy) migrated = true;
+        ImVec2 pos(stored.x, stored.y);
+        // The drag path is clamped, so the load path has to be as well: a hand-edited fraction or
+        // an old pixel pair must never park a widget half off the display.
+        clampToScreen(&pos, target.widget->size());
+        target.widget->setPosition(pos);
+    }
+    if (migrated) {
+        Log("HudEditor: read pixel positions from an older build, they are saved as fractions next time");
     }
 }
 
@@ -124,6 +109,14 @@ bool HudEditor::Save()
 {
     buildTargets();
     if (g_targetCount == 0) return false;
+
+    const ImVec2 display = ImGui::GetIO().DisplaySize;
+    if (!(display.x > 0.0f) || !(display.y > 0.0f)) {
+        // A fraction of a display that does not exist yet would be meaningless, and writing it
+        // would lose the layout the player already had.
+        Log("HudEditor: display size unknown, not saving positions");
+        return false;
+    }
 
     CSimpleIniA ini;
     ini.SetUnicode(false);
@@ -133,14 +126,14 @@ bool HudEditor::Save()
         Target& target = g_targets[i];
         if (!visibleWidget(target)) continue;
         ImVec2 pos = target.widget->position();
-        ini.SetValue(kSection, target.key, FormatPair(pos.x, pos.y).c_str());
+        ini.SetValue(kSection, target.key, EncodePair(pos.x, pos.y, display.x, display.y).c_str());
     }
     SI_Error rc = ini.SaveFile(kIni);
     if (rc < 0) {
         Log("HudEditor: cannot write %s", kIni);
         return false;
     }
-    Log("HudEditor: positions saved");
+    Log("HudEditor: positions saved as fractions of the display");
     return true;
 }
 

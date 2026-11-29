@@ -54,7 +54,16 @@ Terukur di mesin ini (openjdk 17.0.21.1, NDK r26c, cmake 3.22.1):
 | `clean` (penuh) | 2m08s–2m50s | APK 36 MB, `libsamp.so` 3.5 MB, 0 warning |
 | `native` | 10s | `libsamp.so` 3.5 MB |
 
-"0 warning" artinya `grep -ci 'warning:'` atas log build mengembalikan 0.
+"0 warning" dulu berarti `grep -ci 'warning:'` atas build yang memakai `-w`, jadi tidak mengukur
+apa pun. Sekarang `samp/CMakeLists.txt` memakai `-Wall -Wextra`, dan `bin/android-build.sh`
+menghitung diagnostik unik di `cpp/samp/` (prefix `C/C++: ` dibuang, `file:line:message`
+dikolaps) lalu membandingkannya dengan `client/warn-baseline.txt`.
+
+Run jujur pertama mengukur **475** warning unik, hampir semuanya di beberapa header
+(`game/scripting.h`, `game/Core/Vector.h`, `game/common.h`). Baseline itu ratchet: build gagal
+kalau angkanya naik, dan angka hanya boleh turun. `SAMP_WARN_BUDGET=N` menimpanya untuk run yang
+memang sedang berutang. Build yang tidak mengompilasi ulang melaporkan 0 karena tidak ada yang
+didagnosis.
 
 ## Output
 
@@ -97,4 +106,4 @@ binary Rockstar. Lihat [LEGAL.md](LEGAL.md).
 | properti gradle diabaikan diam-diam | baris terakhir `gradle.properties` tanpa newline | gate menambah newline lebih dulu |
 | `./gradlew: Permission denied` | git tidak menyimpan exec bit | gate melakukan chmod |
 | build "lulus" tapi APK tanpa native lib | exit code gradle bukan bukti | gate memeriksa isi APK |
-| APK terpasang lalu crash saat `dlopen` `libGame.so` | AGP menulis `extractNativeLibs="false"` tetapi library-nya tidak di offset halaman, jadi loader memetakannya di alignment salah | setiap APK yang diselesaikan script ini lewat `zipalign -p 4` lalu ditandatangani ulang dengan key patcher, dan `bin/apk-verify.py` membuktikan offset-nya |
+| APK terpasang lalu crash saat `dlopen` `libGame.so` | AGP menulis `extractNativeLibs="false"` tetapi library-nya tidak di offset halaman, jadi loader memetakannya di alignment salah | setiap APK yang diselesaikan script ini lewat `zipalign -P 16` (halaman 16 KB) lalu ditandatangani ulang dengan key patcher, dan `bin/apk-verify.py --align 16384` membuktikan offset-nya |

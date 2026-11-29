@@ -25,6 +25,11 @@ public final class ServerQueryClient {
         public final boolean ok;
         public final int latencyMs;
         public final ServerQuery.Info info;
+        /**
+         * Why the probe failed, in the form the screen can show: {@code timeout} when no packet
+         * arrived inside the timeout, {@code unexpected answer} when a packet arrived but was not
+         * an info answer, or the exception message for a host that does not resolve.
+         */
         public final String error;
 
         private Result(boolean ok, int latencyMs, ServerQuery.Info info, String error) {
@@ -50,6 +55,11 @@ public final class ServerQueryClient {
 
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
+    /** No packet arrived inside the timeout. */
+    private static final String ERROR_TIMEOUT = "timeout";
+    /** A packet arrived, but it was not an info answer. */
+    private static final String ERROR_UNEXPECTED_ANSWER = "unexpected answer";
+
     private ServerQueryClient() {
     }
 
@@ -67,8 +77,12 @@ public final class ServerQueryClient {
             Result result;
             try {
                 result = run(host, port, timeoutMs);
+            } catch (SocketTimeoutException timeout) {
+                result = Result.failed(ERROR_TIMEOUT);
             } catch (Exception e) {
-                result = Result.failed(String.valueOf(e.getMessage()));
+                // keep the cause distinct from a timeout: the screen can show "host not found"
+                // instead of an empty message
+                result = Result.failed(reasonFor(e));
             }
             deliver(callback, result);
         }, "server-query");
@@ -90,13 +104,26 @@ public final class ServerQueryClient {
             ServerQuery.Info info = ServerQuery.parse(
                     java.util.Arrays.copyOfRange(buffer, 0, answer.getLength()));
             if (info == null) {
-                Log.d("ServerQueryClient", "unexpected answer from " + host);
-                return Result.failed("unexpected answer");
+                Log.d("ServerQueryClient", "unexpected answer from " + host + ", "
+                        + answer.getLength() + " bytes");
+                return Result.failed(ERROR_UNEXPECTED_ANSWER);
             }
             return Result.ok(latency, info);
         } catch (SocketTimeoutException timeout) {
-            return Result.failed("timeout");
+            return Result.failed(ERROR_TIMEOUT);
         }
+    }
+
+    /** The failure text for an exception: never the literal {@code null} the screen cannot explain. */
+    private static String reasonFor(Exception e) {
+        if (e instanceof SocketTimeoutException) {
+            return ERROR_TIMEOUT;
+        }
+        String message = e.getMessage();
+        if (message == null || message.trim().isEmpty()) {
+            return e.getClass().getSimpleName();
+        }
+        return message;
     }
 
     private static void deliver(Callback callback, Result result) {

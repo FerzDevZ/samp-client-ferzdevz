@@ -1,9 +1,12 @@
 package com.ferzdevzgta.game.settings;
 
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -83,11 +86,54 @@ public final class IniFile {
         for (String line : lines) {
             sb.append(line).append(newline);
         }
-        File parent = f.getParentFile();
-        if (parent != null && !parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
+        atomicWrite(f, sb.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * Writes {@code data} through {@code <name>.tmp} in the same directory, syncs it to disk and
+     * moves it over the target in one step.
+     *
+     * <p>A plain truncate-and-write leaves an empty or half-written file when the process is
+     * killed mid-write. The native client refuses to start without settings.ini, so the only
+     * acceptable outcome is the old file or the new one. The temp file lives beside the target
+     * because a cross-filesystem rename is not atomic and often not permitted.
+     */
+    public static void atomicWrite(File f, byte[] data) throws IOException {
+        File target = f.getAbsoluteFile();
+        File parent = target.getParentFile();
+        if (parent == null) {
+            throw new IOException("no directory for " + target);
+        }
+        if (!parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
             throw new IOException("cannot create " + parent);
         }
-        Files.write(f.toPath(), sb.toString().getBytes(StandardCharsets.UTF_8));
+        File tmp = new File(parent, target.getName() + ".tmp");
+        try (FileOutputStream out = new FileOutputStream(tmp)) {
+            out.write(data);
+            out.flush();
+            try {
+                out.getFD().sync();
+            } catch (java.io.SyncFailedException notSupported) {
+                // Some emulated-storage kernels answer fsync with EINVAL. The rename below is
+                // still the step that decides which file the reader sees.
+            }
+        } catch (IOException failure) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            throw failure;
+        }
+        try {
+            try {
+                Files.move(tmp.toPath(), target.toPath(),
+                        StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException notAtomic) {
+                Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException failure) {
+            //noinspection ResultOfMethodCallIgnored
+            tmp.delete();
+            throw failure;
+        }
     }
 
     /** Unmodifiable view, for tests and for the diff a caller may want to log. */

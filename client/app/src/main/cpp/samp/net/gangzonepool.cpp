@@ -29,6 +29,9 @@ CGangZonePool::~CGangZonePool()
 // 0.3.7
 void CGangZonePool::New(uint16_t wZoneID, float fMinX, float fMinY, float fMaxX, float fMaxY, uint32_t dwColor)
 {
+    // zone id comes from the network: refuse before the first index
+    if (wZoneID >= MAX_GANG_ZONES) return;
+
     if (m_pGangZone[wZoneID])
     {
         delete m_pGangZone[wZoneID];
@@ -53,6 +56,8 @@ void CGangZonePool::New(uint16_t wZoneID, float fMinX, float fMinY, float fMaxX,
 // 0.3.7
 void CGangZonePool::Delete(uint16_t wZoneID)
 {
+    if (wZoneID >= MAX_GANG_ZONES) return;
+
     if (m_pGangZone[wZoneID])
     {
         delete m_pGangZone[wZoneID];
@@ -63,6 +68,8 @@ void CGangZonePool::Delete(uint16_t wZoneID)
 // 0.3.7
 void CGangZonePool::Flash(uint16_t wZoneID, uint32_t dwColor)
 {
+    if (wZoneID >= MAX_GANG_ZONES) return;
+
     if (m_pGangZone[wZoneID]) {
         m_pGangZone[wZoneID]->dwAltColor = dwColor;
     }
@@ -70,6 +77,8 @@ void CGangZonePool::Flash(uint16_t wZoneID, uint32_t dwColor)
 // 0.3.7
 void CGangZonePool::StopFlash(uint16_t wZoneID)
 {
+    if (wZoneID >= MAX_GANG_ZONES) return;
+
     if (m_pGangZone[wZoneID]) {
         m_pGangZone[wZoneID]->dwAltColor = m_pGangZone[wZoneID]->dwColor;
     }
@@ -88,7 +97,7 @@ void CGangZonePool::Draw(uint32_t unk)
 
     for (uint16_t wZone = 0; wZone < MAX_GANG_ZONES; wZone++)
     {
-        if (m_bSlotState[wZone]) {
+        if (m_bSlotState[wZone] && m_pGangZone[wZone]) {
             pGame->DrawGangZone(m_pGangZone[wZone]->fPos,
                                 alt ? m_pGangZone[wZone]->dwAltColor : m_pGangZone[wZone]->dwColor, unk);
         }

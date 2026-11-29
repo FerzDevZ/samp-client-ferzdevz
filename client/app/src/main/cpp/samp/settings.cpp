@@ -7,6 +7,27 @@
 
 extern CGame *pGame;
 
+// Set by game/hooks.cpp; defined there so the audio hooks and the settings reader
+// agree on one flag.
+extern void SetAudioDisabled(bool bDisabled);
+
+// GTA keeps its sound banks under audio/ on the device tree; the `lite` cache has
+// no audio/ directory at all. Emulated storage is case-insensitive, but the
+// candidate list below covers both spellings so the check holds on any mount.
+static bool AudioBanksPresent()
+{
+	static const char* kAudioPaths[] = { "audio", "AUDIO", "audio/sfx", "AUDIO/SFX" };
+
+	char path[MAX_SETTINGS_STRING + 1 + 16];
+	for (size_t i = 0; i < ARRAY_SIZE(kAudioPaths); ++i)
+	{
+		snprintf(path, sizeof(path), "%s%s", g_pszStorage, kAudioPaths[i]);
+		if (access(path, F_OK) == 0)
+			return true;
+	}
+	return false;
+}
+
 CSettings::CSettings()
 {
 	Log("Loading settings..");	
@@ -37,6 +58,20 @@ CSettings::CSettings()
     m_Settings.szVersion[length] = '\0';
 	m_Settings.iPort = reader.GetInteger("client", "port", 1417);
     m_Settings.bAutoAim = reader.GetBoolean("client", "autoaim", false);
+    m_Settings.bAudio = reader.GetBoolean("client", "audio", true);
+
+	// A `lite` data tree has no audio/ at all (bin/build-cache.sh strips it) and the
+	// OpenAL device can fail to open. Without banks CAEMP3BankLoader::LoadSoundBank
+	// reads through a null pointer and the client dies in CPed's constructor a few
+	// seconds after joining, so a missing bank directory means "audio off", not
+	// "crash". [client] audio = 0 forces it off even when the banks are present.
+	if (m_Settings.bAudio && !AudioBanksPresent())
+	{
+		Log("Audio data not found under %s, audio disabled", g_pszStorage);
+		m_Settings.bAudio = false;
+	}
+
+	SetAudioDisabled(!m_Settings.bAudio);
 
 	// debug
 	m_Settings.bDebug = reader.GetBoolean("debug", "debug", false);

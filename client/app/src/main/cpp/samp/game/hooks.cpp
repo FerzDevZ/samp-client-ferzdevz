@@ -269,9 +269,15 @@ void (*CObject_Render)(CObjectGta* thiz);
 void CObject_Render_hook(CObjectGta* thiz)
 {
     CObjectGta *object = thiz;
-    if(pNetGame && object != 0)
+
+    // The material pass needs the script-side CObject, so it stays gated on the
+    // netgame. Rendering itself must not be: gta objects are drawn before the
+    // first connect, after a disconnect and while pNetGame is being torn down.
+    // GetObjectPool() dereferences m_pPools, so it is checked before use.
+    CObjectPool *pObjectPool = (pNetGame && object != 0) ? pNetGame->GetObjectPool() : nullptr;
+    if(pObjectPool)
     {
-        CObject *pObject = pNetGame->GetObjectPool()->FindObjectFromGtaPtr(object);
+        CObject *pObject = pObjectPool->FindObjectFromGtaPtr(object);
         if(pObject && pObject->m_pEntity)
         {
             RwObject* rwObject = (RwObject*)pObject->m_pEntity->m_pRwObject;
@@ -296,8 +302,12 @@ void CObject_Render_hook(CObjectGta* thiz)
 
         }
 
-        CObject_Render(object);
     }
+
+    // Always finish by running the original render. A null thiz never reaches
+    // here from the engine, but calling the original with null would fault.
+    if(object != 0)
+        CObject_Render(object);
 
     //((void (*)(void))(g_libGTASA + (VER_x32 ? 0x005D1F98 + 1 : 0x6F6664)))();
     //((void (*)(void))(g_libGTASA + 0x5D1F5C + 1))();
@@ -578,8 +588,11 @@ uint32_t CWeapon__ProcessLineOfSight_hook(CVector *vecOrigin, CVector *vecEnd, C
     uintptr_t dwRetAddr = 0;
     GET_LR(dwRetAddr);
 
-    Log("dwRetAddr CWeapon__ProcessLineOfSight_hook 0x%llx", dwRetAddr);
-
+    // No logging here: this hook runs for every line-of-sight of every shot, and a
+    // per-shot file write costs more than the check below. See patch.h: with an
+    // inline-hook trampoline dwRetAddr is the trampoline, not the game call site,
+    // so this comparison can never match. Kept as-is until it can be measured on
+    // a device; g_bForceWorldProcessLineOfSight therefore stays false.
     if(dwRetAddr >= 0x6FA408 && dwRetAddr <= 0x6FAE44)
         g_bForceWorldProcessLineOfSight = true;
 
@@ -1984,6 +1997,94 @@ void InstallUrezHooks()
     *(char*)(g_libGTASA + 0x246D17+ 13) = 'x';
     *(char*)(g_libGTASA + 0x246D17 + 14) = 't';
 }
+/* ===============================================================================
+ * Audio guard
+ *
+ * The `lite` data tree ships no audio/ at all (bin/build-cache.sh strips it) and
+ * OpenAL can fail to open a device. CAEMP3BankLoader::LoadSoundBank then reads
+ * through a null bank pointer (fault address 0x28) from
+ * CAEPedWeaponAudioEntity::Initialise, reached by CPed's constructor through
+ * SCM opcodes 0-99, so the client dies a few seconds after connecting.
+ *
+ * With the flag set the audio entry points return before they touch the bank
+ * loader: no radio, no ped weapon sounds, the game and SA-MP keep running.
+ * The flag is set from CSettings once /storage/emulated/0/GTA/SAMP/settings.ini is
+ * read, which happens in NvUtilInit long before CGame::Initialise.
+ * ============================================================================= */
+bool g_bAudioDisabled = false;
+
+void SetAudioDisabled(bool bDisabled)
+{
+    g_bAudioDisabled = bDisabled;
+    Log("Audio guard: %s", bDisabled ? "disabled" : "enabled");
+}
+
+bool IsAudioDisabled()
+{
+    return g_bAudioDisabled;
+}
+
+static void LogAudioSkipOnce(bool* pLogged, const char* szWhat)
+{
+    if (*pLogged) return;
+    *pLogged = true;
+    Log("%s skipped (audio disabled)", szWhat);
+}
+
+// CAudioEngine::Initialise() -> void
+void (*CAudioEngine__Initialise)();
+void CAudioEngine__Initialise_hook()
+{
+    static bool bLogged = false;
+    if (IsAudioDisabled())
+    {
+        LogAudioSkipOnce(&bLogged, "CAudioEngine::Initialise");
+        return;
+    }
+    CAudioEngine__Initialise();
+}
+
+// CAEAudioHardware::Initialise() -> void, the alcCreateContext site on builds
+// whose audio device cannot be opened.
+void (*CAEAudioHardware__Initialise)();
+void CAEAudioHardware__Initialise_hook()
+{
+    static bool bLogged = false;
+    if (IsAudioDisabled())
+    {
+        LogAudioSkipOnce(&bLogged, "CAEAudioHardware::Initialise");
+        return;
+    }
+    CAEAudioHardware__Initialise();
+}
+
+// CAEMP3BankLoader::LoadSoundBank(unsigned short, short) -> bool
+// Mangled name checked with nm: _ZN16CAEMP3BankLoader13LoadSoundBankEts
+bool (*CAEMP3BankLoader__LoadSoundBank)(uintptr_t thiz, uint16_t bank, int16_t slot);
+bool CAEMP3BankLoader__LoadSoundBank_hook(uintptr_t thiz, uint16_t bank, int16_t slot)
+{
+    static bool bLogged = false;
+    if (IsAudioDisabled())
+    {
+        LogAudioSkipOnce(&bLogged, "CAEMP3BankLoader::LoadSoundBank");
+        return false;
+    }
+    return CAEMP3BankLoader__LoadSoundBank(thiz, bank, slot);
+}
+
+// CAEPedWeaponAudioEntity::Initialise(CEntity*) -> void
+void (*CAEPedWeaponAudioEntity__Initialise)(uintptr_t thiz, uintptr_t pEntity);
+void CAEPedWeaponAudioEntity__Initialise_hook(uintptr_t thiz, uintptr_t pEntity)
+{
+    static bool bLogged = false;
+    if (IsAudioDisabled())
+    {
+        LogAudioSkipOnce(&bLogged, "CAEPedWeaponAudioEntity::Initialise");
+        return;
+    }
+    CAEPedWeaponAudioEntity__Initialise(thiz, pEntity);
+}
+
 void InstallSpecialHooks()
 {
     InjectHooks();
@@ -2013,6 +2114,12 @@ void InstallSpecialHooks()
     CHook::InlineHook("_Z27AtomicDefaultRenderCallBackP8RpAtomic", &AtomicDefaultRenderCallBack_hook, &AtomicDefaultRenderCallBack_orig);
     CHook::InlineHook("_ZN18CVisibilityPlugins12RenderEntityEPvf", &CVisibilityPlugins_RenderEntity_hook, &CVisibilityPlugins_RenderEntity_orig);
     CHook::InstallPLT(g_libGTASA+0x846B00, &CPlaceable_InitMatrixArray_hook, &CPlaceable_InitMatrixArray);
+
+    // Audio guard, see the block above. Mangled names verified with nm.
+    CHook::InlineHook("_ZN12CAudioEngine10InitialiseEv", &CAudioEngine__Initialise_hook, &CAudioEngine__Initialise);
+    CHook::InlineHook("_ZN16CAEAudioHardware10InitialiseEv", &CAEAudioHardware__Initialise_hook, &CAEAudioHardware__Initialise);
+    CHook::InlineHook("_ZN16CAEMP3BankLoader13LoadSoundBankEts", &CAEMP3BankLoader__LoadSoundBank_hook, &CAEMP3BankLoader__LoadSoundBank);
+    CHook::InlineHook("_ZN23CAEPedWeaponAudioEntity10InitialiseEP7CEntity", &CAEPedWeaponAudioEntity__Initialise_hook, &CAEPedWeaponAudioEntity__Initialise);
 
 }
 RwFrame * (*CClumpModelInfo__GetFrameFromId)(RpClump * a1, int32 a2);
@@ -2054,6 +2161,9 @@ uintptr CAudioEngine__Service_hook(uintptr_t a1)
 {
 
     if(!a1) return 0;
+    // Initialise was skipped, so the engine holds no bank/mixer state: servicing it
+    // would walk the same null pointers the guard exists to avoid.
+    if(IsAudioDisabled()) return 0;
     return CAudioEngine__Service(a1);
 }
 uintptr (*CAEVehicleAudioEntity__GetAccelAndBrake)(uintptr * a1, uintptr  *  a2);

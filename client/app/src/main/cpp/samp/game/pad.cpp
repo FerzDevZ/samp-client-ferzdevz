@@ -809,6 +809,43 @@ void AllVehicles__ProcessControl_hook(uintptr_t thiz)
 }
 
 extern float * pfCameraExtZoom;
+
+// 0x58AE24 is the BL to CPed::UpdatePosition inside CPed::ProcessControl. A remote
+// player's position arrives from the server, so that call must not run while its
+// ped is processed; the local player and every other ped still need it, so the
+// original bytes have to be back before the next ped's ProcessControl starts.
+//
+// Consequences for the shape of this code:
+//  - the toggle lives in one helper, so the bytes that go in and the bytes that
+//    come back are written in the same place and cannot drift apart;
+//  - the page is written only when the site is not already in the requested
+//    state, so a repeated, re-entered or post-abort invocation costs no write,
+//    and the restore is unconditional after the original call, which means the
+//    site can never be left NOP'd;
+//  - it is deliberately NOT latched for a whole frame: the boundary of the game's
+//    ped loop is not observable from this hook, and if a ped reaches
+//    CPed::ProcessControl without going through this PLT hook, a latched NOP
+//    would skip its UpdatePosition. Per-call pairing is the only variant that is
+//    correct without device-side verification.
+//
+// Removing the toggle altogether (the only way to get to zero page writes) means
+// hooking CPed::UpdatePosition itself and returning early for remote peds; that is
+// a behaviour change, so it is left to a run with a device. See hooks.cpp.
+static bool s_bRemotePedUpdatePositionNoped = false;
+
+static void SetRemotePedUpdatePositionSuppressed(bool bSuppress)
+{
+    if (s_bRemotePedUpdatePositionNoped == bSuppress)
+        return;
+
+    if (bSuppress)
+        CHook::NOP(g_libGTASA + 0x58AE24, 2);                            // BL -> 2x NOP
+    else
+        CHook::WriteMemory(g_libGTASA + 0x58AE24, "\xAF\x00\x0A\x94", 4); // BL restored
+
+    s_bRemotePedUpdatePositionNoped = bSuppress;
+}
+
 void (*CPed__ProcessControl)(uintptr_t thiz);
 void CPed__ProcessControl_hook(uintptr_t thiz)
 {
@@ -835,8 +872,9 @@ void CPed__ProcessControl_hook(uintptr_t thiz)
         if (*wCameraMode2 == 4)
             *wCameraMode2 = 0;
 
-        // CPed::UpdatePosition nulled from CPed::ProcessControl
-        CHook::NOP(g_libGTASA + 0x58AE24, 2);
+        // CPed::UpdatePosition nulled from CPed::ProcessControl (page written only
+        // when the site is not already suppressed, see the helper above)
+        SetRemotePedUpdatePositionSuppressed(true);
 
           *pbyteCurrentPlayer = byteCurPlayer;
         // call original
@@ -844,7 +882,7 @@ void CPed__ProcessControl_hook(uintptr_t thiz)
         CPed__ProcessControl(thiz);
 
         // restore
-        CHook::WriteMemory(g_libGTASA + 0x58AE24, "\xAF\x00\x0A\x94", 4);
+        SetRemotePedUpdatePositionSuppressed(false);
 
 
           *pbyteCurrentPlayer = 0;

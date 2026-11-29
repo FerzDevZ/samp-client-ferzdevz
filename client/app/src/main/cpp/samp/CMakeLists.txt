@@ -1,4 +1,4 @@
-cmake_minimum_required(VERSION 3.12)
+cmake_minimum_required(VERSION 3.22)
 project(samp)
 
 set(CMAKE_CXX_STANDARD 20)
@@ -49,8 +49,17 @@ target_link_libraries(samp
         ${CMAKE_CURRENT_SOURCE_DIR}/vendor/GlossHook/libs/${GLOSSHOOK_ABI}/libGlossHook.so
 )
 
-set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -w -s -g -fvisibility=hidden -pthread -Wall -O3 -fexceptions -fstack-protector-strong")
+# No -w: it disabled every diagnostic, which made the "0 warnings" claim in
+# docs/BUILD.md measure nothing at all. Only the two classes this tree produces at
+# scale are suppressed (unused parameters and unused locals). -Werror is
+# deliberately absent: the warning counter in bin/android-build.sh is the gate, so a
+# new warning is visible and named without a mid-flight build failure that hides the
+# real error behind three hundred notes.
+# No -s: stripping is AGP's job per variant (ndk.debugSymbolLevel = FULL). A
+# hand-stripped libsamp.so cannot be symbolized from a tombstone afterwards.
+set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -g -fvisibility=hidden -pthread -O3 -fexceptions -fstack-protector-strong")
 target_compile_options(samp PRIVATE
+        -Wall -Wextra -Wno-unused-parameter -Wno-unused-variable
         $<$<CONFIG:Debug>:-fvisibility=default>
         $<$<CONFIG:Release>:-fvisibility=hidden>
 )

@@ -43,7 +43,7 @@ expansion file), or `--dir` (an already-extracted tree).
 | Variant | Contents | Rough size | Trade-off |
 |---|---|---|---|
 | `full` | everything: radio audio, cutscene movies, textures, models | ~1.5–2.5 GB | radio works, cutscenes play |
-| `lite` | `audio/` and `movies/` removed | ~0.4–0.9 GB | no radio, no cutscenes; gameplay and SA-MP unaffected |
+| `lite` | `audio/` and `movies/` removed | ~0.4–0.9 GB | no radio, no cutscenes; needs a client built with the audio guard (see below) |
 
 Both sizes are community ballpark, no GTA SA install exists on the machine this
 was written on, so they were not measured here. The tool prints the real numbers
@@ -51,6 +51,26 @@ for your files and writes them into the manifests.
 
 Stripping is a size change, not a licensing change. `lite` is exactly as much
 Rockstar's data as `full` is.
+
+### Audio guard (why `lite` needs a current build)
+
+Without `audio/`, the engine's audio hardware init and the per-ped weapon audio
+entity still run, and older builds crashed there: `SIGSEGV` at `0x28` inside
+`CAEMP3BankLoader::LoadSoundBank`, reached from
+`CAEPedWeaponAudioEntity::Initialise` during `CGame::Initialise`. The client now
+probes the audio bank directory at startup and, when it is missing, skips
+`CAudioEngine::Initialise`, `CAEAudioHardware::Initialise`,
+`CAEPedWeaponAudioEntity::Initialise` and `CAEMP3BankLoader::LoadSoundBank`, so a
+`lite` install boots with no sound instead of dying on the loading screen.
+
+`SAMP/settings.ini` carries the switch:
+
+```ini
+[client]
+audio = 1        ; 0 forces the audio subsystem off even with a full install
+```
+
+Set it to `0` if a phone hangs while opening the audio device.
 
 ## Manifests
 

@@ -1,0 +1,48 @@
+# bin/blob-sha256.txt -- sha256 gate for bin/fetch-blobs.sh
+#
+# Every binary that bin/fetch-blobs.sh copies must be listed here with the sha256
+# of the exact bytes at the pinned commit (UPSTREAM_REF). The script copies only
+# the files listed below; a file missing from this list is not copied, and a file
+# whose hash does not match causes the script to delete what it copied and exit 1.
+#
+# Format:
+#   <sha256>  <path relative to client/>
+#
+#   * comment (leading '#') and blank lines are ignored;
+#   * <sha256> is 64 lowercase hex characters, then exactly two spaces;
+#   * the token <none> means "hash not recorded yet": the fetch fails closed.
+#     Replace it with a real hash. Never invent one.
+#
+# How to fill an entry. From a clean tree and a checkout of UPSTREAM_REF at
+# github.com/kuzia15/SAMP-Mobile that you have inspected yourself:
+#
+#   git checkout <UPSTREAM_REF>
+#   sha256sum app/src/main/jniLibs/arm64-v8a/libGame.so
+#   sha256sum app/src/main/cpp/samp/vendor/bass/libs/*/libbass*.so
+#
+# and paste each 64 hex character digest over the matching <none>. A pin is only
+# worth what this file says it is: two builds with the same commit and these
+# hashes produce the same bytes, a moved branch or a swapped upload does not.
+#
+# libbass_fx.so and libbass_ssl.so are listed because upstream ships them next to
+# libbass.so and the build links against them. If upstream adds another .so, the
+# script names it as "not in the manifest" and skips it; add the line here
+# deliberately, after reading the file.
+
+<none>  app/src/main/jniLibs/arm64-v8a/libGame.so
+
+<none>  app/src/main/cpp/samp/vendor/bass/libs/armeabi-v7a/libbass.so
+<none>  app/src/main/cpp/samp/vendor/bass/libs/armeabi-v7a/libbass_fx.so
+<none>  app/src/main/cpp/samp/vendor/bass/libs/armeabi-v7a/libbass_ssl.so
+
+<none>  app/src/main/cpp/samp/vendor/bass/libs/arm64-v8a/libbass.so
+<none>  app/src/main/cpp/samp/vendor/bass/libs/arm64-v8a/libbass_fx.so
+<none>  app/src/main/cpp/samp/vendor/bass/libs/arm64-v8a/libbass_ssl.so
+
+<none>  app/src/main/cpp/samp/vendor/bass/libs/x86/libbass.so
+<none>  app/src/main/cpp/samp/vendor/bass/libs/x86/libbass_fx.so
+<none>  app/src/main/cpp/samp/vendor/bass/libs/x86/libbass_ssl.so
+
+<none>  app/src/main/cpp/samp/vendor/bass/libs/x86_64/libbass.so
+<none>  app/src/main/cpp/samp/vendor/bass/libs/x86_64/libbass_fx.so
+<none>  app/src/main/cpp/samp/vendor/bass/libs/x86_64/libbass_ssl.so

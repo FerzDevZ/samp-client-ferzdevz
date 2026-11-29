@@ -61,6 +61,33 @@ public final class ProfileBackupTest {
             }
             Check.ok("oversized entry refused", refused);
 
+            // Refused means nothing was touched. The restore used to open settings.ini with a
+            // truncating FileOutputStream before the cap was checked, so a bad archive could
+            // leave the one file the native client needs empty.
+            File kept = new File(dir, "kept.ini");
+            write(kept, "[display]\nfontsize = 3\n");
+            try {
+                ProfileBackup.read(huge, kept, restSrv);
+            } catch (IOException expected) {
+                // the refusal itself is checked above
+            }
+            Check.eq("a refused archive leaves settings.ini untouched",
+                    "[display]\nfontsize = 3\n", read(kept));
+
+            // servers.txt is only written once settings.ini has been validated and committed.
+            File keptServers = new File(dir, "kept.txt");
+            write(keptServers, "9.9.9.9:7777\n");
+            File serversOnly = new File(dir, "servers-only.zip");
+            zipOf(serversOnly, new String[][]{
+                    {ProfileBackup.SERVERS_ENTRY, "1.1.1.1:7777\n"}});
+            try {
+                ProfileBackup.read(serversOnly, restIni, keptServers);
+            } catch (IOException expected) {
+                // no settings.ini in that archive
+            }
+            Check.eq("servers.txt is not written before settings.ini validates",
+                    "9.9.9.9:7777\n", read(keptServers));
+
             // A traversal-shaped entry is not a known name, so it is skipped, never extracted.
             File sneaky = new File(dir, "sneaky.zip");
             zipOf(sneaky, new String[][]{

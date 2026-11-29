@@ -44,9 +44,14 @@ void CPlayerPool::Process()
 // 0.3.7
 bool CPlayerPool::New(PLAYERID playerId, const char* szPlayerName, bool bIsNPC)
 {
+	// id arrives from the network: refuse before touching any slot
+	if (playerId >= MAX_PLAYERS || !szPlayerName) {
+		return false;
+	}
+
 	/*CPlayer *pPlayer = new CPlayer(szPlayerName, bIsNPC);
 
-	if (playerId > MAX_PLAYERS) {
+	if (playerId >= MAX_PLAYERS) {
 		return false;
 	}
 
@@ -70,7 +75,8 @@ bool CPlayerPool::New(PLAYERID playerId, const char* szPlayerName, bool bIsNPC)
 
 	if(m_pPlayers[playerId])
 	{
-		strcpy(m_szPlayerNames[playerId], szPlayerName);
+		strncpy(m_szPlayerNames[playerId], szPlayerName, MAX_PLAYER_NAME);
+		m_szPlayerNames[playerId][MAX_PLAYER_NAME] = '\0';
 		m_pPlayers[playerId]->SetID(playerId);
 		if(bIsNPC)
 			m_pPlayers[playerId]->SetNPC();
@@ -117,24 +123,20 @@ void CPlayerPool::FindLastPlayerID()
 
 int CPlayerPool::GetPlayerScore(PLAYERID playerId)
 {
-	if (playerId > MAX_PLAYERS) return 0;
+	if (playerId >= MAX_PLAYERS) return 0;
 	return m_iPlayerScores[playerId];
 }
 
 int CPlayerPool::GetPlayerPing(PLAYERID playerId)
 {
-	if (playerId > MAX_PLAYERS) {
-		return false;
-	}
-
-	if (playerId > MAX_PLAYERS) return 0;
+	if (playerId >= MAX_PLAYERS) return 0;
 	return m_dwPlayerPings[playerId];
 }
 
 // 0.3.7
 bool CPlayerPool::IsPlayerNPC(PLAYERID playerId)
 {
-	if (playerId > MAX_PLAYERS) {
+	if (playerId >= MAX_PLAYERS || !m_pPlayers[playerId]) {
 		return false;
 	}
 
@@ -162,7 +164,7 @@ void CPlayerPool::UpdatePlayerScore(PLAYERID playerId, int iScore)
 	}
 	else
 	{
-		if (playerId > MAX_PLAYERS - 1) { return; }
+		if (playerId >= MAX_PLAYERS) { return; }
 		m_iPlayerScores[playerId] = iScore;
 	}
 }
@@ -175,7 +177,7 @@ void CPlayerPool::UpdatePlayerPing(PLAYERID playerId, int iPing)
 	}
 	else
 	{
-		if (playerId > MAX_PLAYERS - 1) { return; }
+		if (playerId >= MAX_PLAYERS) { return; }
 		m_dwPlayerPings[playerId] = iPing;
 	}
 }

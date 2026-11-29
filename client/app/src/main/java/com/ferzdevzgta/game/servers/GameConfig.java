@@ -154,6 +154,11 @@ public final class GameConfig {
         if (isEmpty(ini.get("client", "autoaim", ""))) {
             ini.set("client", "autoaim", "false");
         }
+        // Audio guard switch read by cpp/samp/settings.cpp. Default on: the client turns it
+        // off by itself when the data tree has no audio banks (build-cache.sh lite).
+        if (isEmpty(ini.get("client", "audio", ""))) {
+            ini.set("client", "audio", "true");
+        }
 
         ini.set("debug", "debug", orDefault(ini, "debug", "debug", "false"));
         ini.set("debug", "online", orDefault(ini, "debug", "online", "true"));

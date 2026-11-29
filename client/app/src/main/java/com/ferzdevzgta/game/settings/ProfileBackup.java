@@ -82,23 +82,27 @@ public final class ProfileBackup {
     /**
      * Restores into the given files. Returns what was found instead of throwing on a partial
      * archive, so the caller can say "settings restored, no server list in this file".
+     *
+     * <p>Both entries are held in memory and validated against the size cap before anything is
+     * written. A restore that dies halfway used to leave an empty settings.ini, which is the one
+     * file the native client cannot start without. The commit goes through
+     * {@link IniFile#atomicWrite} and only happens after settings.ini is known to be good.
      */
     public static Summary read(File archive, File settingsTarget, File serversTarget) throws IOException {
         Summary summary = new Summary();
         List<String> seen = new ArrayList<>();
+        byte[] settingsBytes = null;
+        byte[] serversBytes = null;
         try (InputStream raw = new FileInputStream(archive);
              ZipInputStream zip = new ZipInputStream(new BufferedInputStream(raw))) {
             ZipEntry entry;
             while ((entry = zip.getNextEntry()) != null) {
                 String name = entry.getName();
                 if (SETTINGS_ENTRY.equals(name)) {
-                    writeCapped(zip, settingsTarget, SETTINGS_ENTRY);
-                    summary.settings = true;
+                    settingsBytes = readEntry(zip, SETTINGS_ENTRY);
                     seen.add(name);
                 } else if (SERVERS_ENTRY.equals(name)) {
-                    writeCapped(zip, serversTarget, SERVERS_ENTRY);
-                    summary.servers = true;
-                    summary.serversCount = countLines(serversTarget);
+                    serversBytes = readEntry(zip, SERVERS_ENTRY);
                     seen.add(name);
                 } else if (INFO_ENTRY.equals(name)) {
                     summary.info = readCapped(zip, INFO_ENTRY);
@@ -108,29 +112,33 @@ public final class ProfileBackup {
                 // only ones it accepts, so a path like ../../settings.ini is never created.
             }
         }
-        if (!summary.settings) {
+        if (settingsBytes == null) {
             throw new IOException("no settings.ini in the archive");
+        }
+        IniFile.atomicWrite(settingsTarget, settingsBytes);
+        summary.settings = true;
+        if (serversBytes != null) {
+            IniFile.atomicWrite(serversTarget, serversBytes);
+            summary.servers = true;
+            summary.serversCount = countLines(serversTarget);
         }
         return summary;
     }
 
-    private static void writeCapped(InputStream in, File out, String entry) throws IOException {
-        File parent = out.getParentFile();
-        if (parent != null && !parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
-            throw new IOException("cannot create " + parent);
-        }
+    /** One entry, capped, held in memory so nothing reaches the filesystem before the check. */
+    private static byte[] readEntry(InputStream in, String entry) throws IOException {
+        java.io.ByteArrayOutputStream buffer = new java.io.ByteArrayOutputStream();
+        byte[] buf = new byte[16 * 1024];
         long total = 0;
-        try (OutputStream os = new BufferedOutputStream(new FileOutputStream(out))) {
-            byte[] buf = new byte[16 * 1024];
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                total += n;
-                if (total > MAX_ENTRY_BYTES) {
-                    throw new IOException(entry + " is larger than " + MAX_ENTRY_BYTES + " bytes");
-                }
-                os.write(buf, 0, n);
+        int n;
+        while ((n = in.read(buf)) > 0) {
+            total += n;
+            if (total > MAX_ENTRY_BYTES) {
+                throw new IOException(entry + " is larger than " + MAX_ENTRY_BYTES + " bytes");
             }
+            buffer.write(buf, 0, n);
         }
+        return buffer.toByteArray();
     }
 
     private static String readCapped(InputStream in, String entry) throws IOException {

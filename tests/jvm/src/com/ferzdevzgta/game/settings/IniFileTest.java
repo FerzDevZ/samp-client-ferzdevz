@@ -93,6 +93,22 @@ public final class IniFileTest {
         File emptyOut = new File(dir, "empty.ini");
         e.write(emptyOut);
         Check.eq("empty file gets a section", "90", IniFile.read(emptyOut).get("gui", "FPSLimit", "?"));
+
+        // atomicWrite: the target is replaced through a sibling temp file, and the temp file is
+        // gone afterwards. Truncating the target first is what left an empty settings.ini behind
+        // when the process died mid-write.
+        File atomic = new File(dir, "atomic.ini");
+        Files.write(atomic.toPath(), "[gui]\nFPSLimit = 30\n".getBytes(StandardCharsets.UTF_8));
+        IniFile.atomicWrite(atomic, "[gui]\nFPSLimit = 144\n".getBytes(StandardCharsets.UTF_8));
+        Check.eq("atomicWrite replaces the whole content", "[gui]\nFPSLimit = 144\n",
+                new String(Files.readAllBytes(atomic.toPath()), StandardCharsets.UTF_8));
+        Check.ok("atomicWrite removes its temp file", !new File(dir, "atomic.ini.tmp").exists());
+
+        File fresh = new File(new File(dir, "fresh/dir"), "settings.ini");
+        IniFile.atomicWrite(fresh, "x = 1\n".getBytes(StandardCharsets.UTF_8));
+        Check.ok("atomicWrite creates a missing parent directory", fresh.isFile());
+        Check.eq("atomicWrite content on a new file", "x = 1\n",
+                new String(Files.readAllBytes(fresh.toPath()), StandardCharsets.UTF_8));
     }
 
     private static int count(String haystack, String needle) {

@@ -308,13 +308,34 @@ void CNetGame::UpdateNetwork()
 			case ID_TRAILER_SYNC:
 				Packet_TrailerSync(pkt);
 				break;
+
+			default:
+			{
+				// Unknown / unhandled packet id. Log it once per id, and never more than
+				// one line every 5 s, so a malformed peer cannot turn the log into a sink.
+				static uint8_t s_byteUnknownSeen[32] = { 0 };	// 256 ids, one bit each
+				static uint32_t s_dwLastUnknownLog = 0;
+				const uint32_t dwNow = GetTickCount();
+				const uint8_t byteSlot = (uint8_t)(packetIdentifier >> 3);
+				const uint8_t byteMask = (uint8_t)(1u << (packetIdentifier & 7));
+
+				if (!(s_byteUnknownSeen[byteSlot] & byteMask) &&
+					(dwNow - s_dwLastUnknownLog) >= 5000)
+				{
+					s_byteUnknownSeen[byteSlot] |= byteMask;
+					s_dwLastUnknownLog = dwNow;
+					Log("UpdateNetwork: unhandled packet id %u dropped", (unsigned int)packetIdentifier);
+				}
+				break;
+			}
 		}
 		// voice
 		bool breakStatus = false;
 		if(!Network::OnRaknetReceive(*pkt)) breakStatus = true;
-		if(breakStatus) return;
 
 		m_pRakClient->DeallocatePacket(pkt);
+
+		if(breakStatus) continue;
 
 	}
 }
@@ -322,13 +343,16 @@ void CNetGame::UpdateNetwork()
 #define RPC_CUSTOM_SET_HUNGRY	   0x29
 #define RPC_CUSTOM_SET_BANK        0x2A
 
+// DEAD CODE: nothing calls this. UpdateNetwork() has no dispatch for the custom
+// packet id and no RPC pointer points here, so the body below never runs. Left in
+// place for reference; do not wire it up without finishing the guarded parse.
 void CNetGame::Packet_CustomRPC(Packet *p) {
 
 	RakNet::BitStream bs((unsigned char *) p->data, p->length, false);
 	bs.IgnoreBits(8); // skip packet id
 
-	uint32_t rpcID;
-	bs.Read(rpcID);
+	uint32_t rpcID = 0;
+	if (!bs.Read(rpcID)) return;	// truncated: no rpc id, switch would read garbage
 
 	switch (rpcID) {
 		case 99: {
@@ -341,19 +365,24 @@ void CNetGame::Packet_CustomRPC(Packet *p) {
 			memset(szText, 0, 30);
 			memset(szText1, 0, 30);
 
-			bs.Read(bLen);
+			if (!bs.Read(bLen))
+				return;
 			if (bLen >= sizeof(szText) - 1)
 				return;
 
-			bs.Read(&szText[0], bLen);
+			if (!bs.Read(&szText[0], bLen))
+				return;
 
-			bs.Read(bLen1);
+			if (!bs.Read(bLen1))
+				return;
 			if (bLen1 >= sizeof(szText1) - 1)
 				return;
 
-			bs.Read(&szText1[0], bLen1);
+			if (!bs.Read(&szText1[0], bLen1))
+				return;
 
-			bs.Read(bVersion);
+			if (!bs.Read(bVersion))
+				return;
 
 			RwTexture *pCashTexture = nullptr;
 			pCashTexture = (RwTexture *) CUtil::LoadTextureFromDB(szText1, szText);
@@ -512,8 +541,8 @@ void CNetGame::Packet_AuthKey(Packet *pkt)
 	if (GetGameState() < GAMESTATE_WAIT_CONNECT || GetGameState() > GAMESTATE_AWAIT_JOIN) return;
 
 	bsAuth.IgnoreBits(8);
-	bsAuth.Read(byteAuthLen);
-	bsAuth.Read(szAuth, byteAuthLen);
+	if (!bsAuth.Read(byteAuthLen) || byteAuthLen >= sizeof(szAuth)) return;
+	if (!bsAuth.Read(szAuth, byteAuthLen)) return;
 	szAuth[byteAuthLen] = '\0';
 
 	gen_auth_key(szAuthKey, szAuth);
@@ -575,8 +604,12 @@ void CNetGame::Packet_ConnectionSucceeded(Packet *pkt)
 	bsSuccAuth.IgnoreBits(32);	// binaryAddress
 	bsSuccAuth.IgnoreBits(16);	// port
 
-	bsSuccAuth.Read(MyPlayerID);
-	bsSuccAuth.Read(uiChallenge);
+	if (!bsSuccAuth.Read(MyPlayerID) || !bsSuccAuth.Read(uiChallenge))
+	{
+		// Truncated accept: an uninitialised uiChallenge must never be XORed and sent back.
+		Log("Packet_ConnectionSucceeded: truncated packet, dropped");
+		return;
+	}
 	uiChallenge ^= iVersion;
 
 	if (pUI) pUI->chat()->addDebugMessage("Connected. Joining the game...");
@@ -673,7 +706,7 @@ void CNetGame::Packet_PlayerSync(Packet *pkt)
 	memset(&ofSync, 0, sizeof(ONFOOT_SYNC_DATA));
 
 	bsData.Read(bytePacketId);
-	bsData.Read(playerId);
+	if (!bsData.Read(playerId)) return;	// truncated: player id would index the pool
 
 	bsData.Read(bHasLR);
 	if (bHasLR) {
@@ -753,7 +786,7 @@ void CNetGame::Packet_VehicleSync(Packet* pkt)
 	memset(&icSync, 0, sizeof(INCAR_SYNC_DATA));
 
 	bsData.Read(bytePacketId);
-	bsData.Read(PlayerID);
+	if (!bsData.Read(PlayerID)) return;	// truncated: player id would index the pool
 	bsData.Read(icSync.VehicleID);
 	bsData.Read(icSync.lrAnalog);
 	bsData.Read(icSync.udAnalog);
@@ -821,7 +854,7 @@ void CNetGame::Packet_AimSync(Packet* pkt)
 	PLAYERID PlayerId;
 	AIM_SYNC_DATA aimSync;
 	bsData.Read(bytePacketId);
-	bsData.Read(PlayerId);
+	if (!bsData.Read(PlayerId)) return;	// truncated: player id would index the pool
 	bsData.Read((char*)& aimSync, sizeof(AIM_SYNC_DATA));
 
 	CRemotePlayer* pPlayer = m_pPools->pPlayerPool->GetAt(PlayerId);
@@ -840,7 +873,7 @@ void CNetGame::Packet_BulletSync(Packet* pkt)
 	PLAYERID PlayerID = 0;
 
 	bsData.Read(bytePacketId);
-	bsData.Read(PlayerID);
+	if (!bsData.Read(PlayerID)) return;	// truncated: player id would index the pool
 	bsData.Read((char*)&btSync, sizeof(BULLET_SYNC_DATA));
 
 	CPlayerPool* pPlayerPool = GetPlayerPool();
@@ -861,7 +894,7 @@ void CNetGame::Packet_PassengerSync(Packet* pkt)
 		PASSENGER_SYNC_DATA psSync;
 
 		bsData.Read(bytePacketId);
-		bsData.Read(PlayerID);
+		if (!bsData.Read(PlayerID)) return;	// truncated: player id would index the pool
 		bsData.Read((char*)& psSync, sizeof(PASSENGER_SYNC_DATA));
 
 		CRemotePlayer* pRemotePlayer = GetPlayerPool()->GetAt(PlayerID);
@@ -885,11 +918,12 @@ void CNetGame::Packet_MarkerSync(Packet *pkt)
 	RakNet::BitStream bsMarkersSync((unsigned char *)pkt->data, pkt->length, false);
 	bsMarkersSync.Read(bytePacketId);
 	bsMarkersSync.Read(iNumberOfPlayers);
+	if(iNumberOfPlayers <= 0 || iNumberOfPlayers > MAX_PLAYERS) return;
 	if(iNumberOfPlayers)
 	{
 		for(int i = 0; i < iNumberOfPlayers; i++)
 		{
-			bsMarkersSync.Read(playerId);
+			if(!bsMarkersSync.Read(playerId)) break;
 			bsMarkersSync.ReadCompressed(bIsPlayerActive);
 
 			if(bIsPlayerActive)
@@ -1144,7 +1178,7 @@ void CNetGame::Packet_TrailerSync(Packet *pkt)
 
 	RakNet::BitStream bsTrailerSync((unsigned char *)pkt->data, pkt->length, false);
 	bsTrailerSync.Read(bytePacketId);
-	bsTrailerSync.Read(playerId);
+	if (!bsTrailerSync.Read(playerId)) return;	// truncated: player id would index the pool
 	bsTrailerSync.Read((char*)&trSync, sizeof(TRAILER_SYNC_DATA));
 
 	if(GetPlayerPool())
@@ -1167,7 +1201,7 @@ void CNetGame::Packet_UnoccupiedSync(Packet *pkt)
 
 	RakNet::BitStream bsUnocSync((unsigned char *)pkt->data, pkt->length, false);
 	bsUnocSync.Read(bytePacketId);
-	bsUnocSync.Read(playerId);
+	if (!bsUnocSync.Read(playerId)) return;	// truncated: player id would index the pool
 	bsUnocSync.Read((char*)&unocSync,sizeof(UNOCCUPIED_SYNC_DATA));
 
 	if(GetPlayerPool())

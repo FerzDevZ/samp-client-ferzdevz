@@ -403,6 +403,9 @@ Tiga aturan yang membuatnya layak dikirim:
 3. Selama editor terbuka, `UI::OnTouchEvent` hanya menyerahkan sentuhan ke ImGui. Kalau sentuhan yang
    sama diteruskan ke kotak chat, keyboard akan terbuka di belakang editor.
 
-Posisi disimpan sebagai `x,y` biasa di ruang koordinat yang sudah dipakai widget, jadi editor tidak
-butuh konversi 640x480 ke layar. `ParsePair` dan `FormatPair` memakai format yang sama, dan geseran
-dibatasi ke ukuran layar supaya widget tidak bisa ditaruh di luar tampilan.
+Posisi disimpan sebagai fraksi layar (`0.2539,0.0231`), bukan piksel, jadi file yang sama jatuh di
+sudut yang sama pada 1080p, 1440p, atau tablet. `EncodePair` membagi dengan
+`ImGui::GetIO().DisplaySize`, `DecodePair` mengalikan kembali, dan pasangan yang komponennya lebih
+besar dari 1.0 dikenali sebagai piksel lama lalu dikonversi saat load. Kedua jalur melakukan clamp,
+jadi widget tidak bisa ditaruh di luar layar, dan NaN atau ukuran layar yang belum diketahui
+mempertahankan posisi bawaan.

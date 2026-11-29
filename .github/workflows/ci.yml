@@ -20,9 +20,16 @@ concurrency:
 
 jobs:
   tooling:
-    name: tooling self-test (jvm, cache, patcher)
+    name: tooling self-test (jvm, cache, patcher, text checks)
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      # Every section this runner is provisioned for must actually run: a silent
+      # skip is a FAIL here. termux (apksigner), pins (compiled classes) and jni
+      # (libGame.so) are deliberately absent from the list, because this job has
+      # no Android SDK and installing one would turn the gate into a 40-minute
+      # build. Those three stay counted skips and are named in the summary.
+      SELF_TEST_STRICT: jvm,strings,contrast,icons,guide,hud,artconfig,staleness,cache,patcher
     steps:
       - uses: actions/checkout@v4
 
@@ -77,11 +84,17 @@ jobs:
       - name: Assert no Rockstar / BASS binaries are tracked
         run: |
           set -eu
-          if git ls-files --error-unmatch client/app/src/main/jniLibs/arm64-v8a/libGame.so 2>/dev/null; then
+          # Two traps here. `git ls-files` exits 0 with no matches, so testing its
+          # exit status fails the job on every run; test the output instead. And an
+          # unquoted glob is expanded by the shell, so pin it with `--` and a pathspec
+          # git must match literally.
+          game="$(git ls-files -- 'client/app/src/main/jniLibs/arm64-v8a/libGame.so')"
+          if [ -n "$game" ]; then
             echo "libGame.so is tracked, it must never be committed"; exit 1
           fi
-          if git ls-files 'client/app/src/main/cpp/samp/vendor/bass/libs/*'; then
-            echo "BASS .so files are tracked, the licence forbids it"; exit 1
+          bass="$(git ls-files -- 'client/app/src/main/cpp/samp/vendor/bass/libs/*')"
+          if [ -n "$bass" ]; then
+            echo "BASS .so files are tracked, the licence forbids it"; echo "$bass"; exit 1
           fi
           echo "clean: no proprietary binaries in git"
 
@@ -145,6 +158,17 @@ jobs:
           set -eu
           cd client
           ./gradlew --no-daemon :app:assembleDebug
+
+      # This is the only job that compiles the Java, so it is the only place the
+      # wrapper-name check can run against real classes. Asserting the directory
+      # first means a moved output path fails here instead of turning the check
+      # into a silent skip.
+      - name: "Wrapper names the engine looks up"
+        run: |
+          set -eu
+          CLASSES=client/app/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes
+          test -d "$CLASSES" || { echo "no compiled classes at $CLASSES"; exit 1; }
+          SELF_TEST_STRICT=pins ./bin/self-test.sh pins
 
       - name: "Assert the APK exists and carries no Rockstar binary"
         run: |

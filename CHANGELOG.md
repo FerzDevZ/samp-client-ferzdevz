@@ -2,6 +2,71 @@
 
 Indonesian version: [CHANGELOG.id.md](CHANGELOG.id.md).
 
+## 0.5.0
+
+The client boots without sound data, both network layers bound every id a server can send, and the
+build gates measure something instead of printing a claim.
+
+### Crash on the loading screen
+
+- The reported `SIGSEGV` at `0x28` was `CAEMP3BankLoader::LoadSoundBank` reading through a null bank
+  from `CAEPedWeaponAudioEntity::Initialise` during `CGame::Initialise`. It happens on any data tree
+  without `audio/`, which is exactly what the `lite` cache is.
+- `CAudioEngine::Initialise`, `CAEAudioHardware::Initialise`, `CAEPedWeaponAudioEntity::Initialise`
+  and `CAEMP3BankLoader::LoadSoundBank` are now skipped when the bank directory is missing, and
+  `CAudioEngine::Service` no longer services a half-built engine. `[client] audio = 0` forces the
+  same path on a full install.
+- `docs/DATA.md` said `lite` left "gameplay and SA-MP unaffected". It did not; the claim is gone.
+
+### Server browser
+
+- The query request was twelve bytes with the opcode twice. SA-MP answers eleven. The JVM test that
+  locked the wrong length in now compares the whole packet against a fixture.
+
+### Anything a server sends
+
+- Every id that reaches an array is range-checked first: player, vehicle, actor, gangzone and object
+  pools, plus `GetAt`/`GetSlotState` off-by-ones and `strcpy` on the player name.
+- 59 `BitStream::Read` calls whose result was ignored now abort the handler when the field is a
+  number that becomes an index, a length or an address.
+- Vehicle sync no longer dereferences a missing player ped, marker sync cannot set its own loop
+  count, and a rejected voice packet is deallocated instead of leaking out of the RakNet pool.
+- Unknown packet ids are logged once each instead of vanishing.
+
+### Voice
+
+- The render pump that drives `Plugin::MainLoop` was commented out, so capture, playback and
+  push-to-talk never ran. It is back, gated on `pNetGame`.
+- The microphone now respects `[gui] VoiceChatEnable` at connect, at start-record and on both PTT
+  paths, so a server cannot open a mic the player turned off.
+- The voice socket has a 500 ms receive timeout and its thread is joined instead of detached.
+
+### Gates
+
+- `samp/CMakeLists.txt` no longer passes `-w` or `-s`: warnings are real and debug symbols survive.
+  The first honest build measured **475** distinct diagnostics, recorded as a ratchet in
+  `client/warn-baseline.txt`; the build fails when the number rises.
+- Every built APK is aligned to 16384-byte pages (`zipalign -P 16`, fallback with a warning), and
+  `bin/apk-verify.py` checks the package name in the manifest string pool instead of anywhere in
+  the file.
+- The CI guard that was always red (`git ls-files` matching nothing still exits 0) now tests the
+  output, the self-test no longer needs a `dist/` artefact to prove its own patcher contract, and
+  skipped sections are counted instead of hidden.
+- `bin/fetch-blobs.sh` pins the upstream commit and checks a sha256 list; `bin/build-termux.sh`
+  refuses plain http and requires a digest before it patches an APK.
+
+### App
+
+- `settings.ini` and `servers.txt` are written through a temp file and an atomic move; a failed
+  profile import no longer empties the file it was about to replace.
+- Diagnostics collects on a worker thread and reads the log once from the tail, so the screen cannot
+  ANR on a large `logcat.txt`.
+- The voice switch no longer stores `false` while the UI shows `true`, the two activities that were
+  exported for no reason are internal now, the FileProvider exposes `GTA/` instead of all storage,
+  and twelve unused permissions are gone.
+- HUD positions are stored as fractions of the display, so an editor layout survives a different
+  resolution; legacy pixel values are converted once on load.
+
 ## 0.4.0
 
 The widgets you look at all game can be moved by hand, a 0.3.DL server's model list can be checked

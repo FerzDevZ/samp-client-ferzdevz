@@ -23,16 +23,37 @@ import com.ferzdevzgta.game.R;
 import com.ferzdevzgta.launcher.util.CustomRecyclerView;
 import com.ferzdevzgta.launcher.util.Util;
 
-import java.io.UnsupportedEncodingException;
+import java.nio.charset.Charset;
 import java.util.ArrayList;
 
 @Obfuscate
 public class DialogManager {
+
+    /**
+     * The encoding the engine writes dialog text in and expects responses back in. One constant,
+     * used by both sides: decoding with the platform default produced mojibake on any locale that
+     * is not cp1251.
+     */
+    public static final Charset CHARSET = Charset.forName("windows-1251");
+
     private static DialogManager instance;
     private Activity activity;
 
     public static DialogManager getInstance() {
         return instance;
+    }
+
+    /**
+     * Drops the static reference when the owning Activity goes away. A static field pointing at a
+     * destroyed Activity keeps its whole view tree alive for the life of the process. The activity
+     * field itself is not nulled here: {@link #Hide()} and the pending view callbacks still run
+     * against it, and an engine callback that arrives late must not become a NullPointerException
+     * on the frame that is already tearing down.
+     */
+    public void release() {
+        if (instance == this) {
+            instance = null;
+        }
     }
 
     public final int DIALOG_STYLE_INPUT;
@@ -139,6 +160,20 @@ public class DialogManager {
         this.mAnimShow = AnimationUtils.loadAnimation(this.activity, R.anim.button_show_alpha);
         this.mAnimHide = AnimationUtils.loadAnimation(this.activity, R.anim.button_hide_alpha);
 
+        // One listener for the lifetime of the dialog. It used to be added on every loadDialog(),
+        // so opening ten dialogs left ten listeners all copying the same text.
+        this.mDialogInput.addTextChangedListener(new TextWatcher() {
+            public void afterTextChanged(Editable editable) {
+            }
+
+            public void beforeTextChanged(CharSequence charSequence, int i, int i2, int i3) {
+            }
+
+            public void onTextChanged(CharSequence charSequence, int i, int i2, int i3) {
+                DialogManager.this.mCurrentInputtext = charSequence.toString();
+            }
+        });
+
         isShow = false;
         Util.HideLayout(this.mMainLayout, false);
         Util.scaleViewAndChildren(this.activity, this.mMainLayout);
@@ -223,11 +258,11 @@ public class DialogManager {
         }
 
         try {
-            byte[] Str2 = str.getBytes("windows-1251");
+            byte[] Str2 = str.getBytes(CHARSET);
 
             Hide();
             sendDialogResponse(i, DialogManager.this.mCurrentDialogId, i2, Str2);
-        } catch (UnsupportedEncodingException e) {
+        } catch (RuntimeException e) {
             e.printStackTrace();
         }
     }
@@ -376,17 +411,6 @@ public class DialogManager {
                 }
             });
         }
-        this.mDialogInput.addTextChangedListener(new TextWatcher() {
-            public void afterTextChanged(Editable editable) {
-            }
-
-            public void beforeTextChanged(CharSequence charSequence, int i, int i2, int i3) {
-            }
-
-            public void onTextChanged(CharSequence charSequence, int i, int i2, int i3) {
-                String unused = DialogManager.this.mCurrentInputtext = charSequence.toString();
-            }
-        });
     }
 
     public void setDialogStyle(int i) {

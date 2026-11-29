@@ -1,0 +1,13 @@
+# Compiler warnings in target `samp`, measured from a real build log.
+#
+# bin/android-build.sh reads the single line below as its budget: the build fails when it
+# produces MORE distinct diagnostics than this, and never complains when it produces fewer.
+# Lower the number whenever the debt shrinks; never raise it to make a red build green.
+#
+# Counting rules: only diagnostics under cpp/samp/ count, the "C/C++: " gradle prefix is
+# stripped, and identical file:line:message entries collapse, so a header included by 400
+# translation units counts once.
+#
+# Measured 2026-11-29, NDK 26.2.11394342, cmake 3.22.1, gradle 8.13, arm64-v8a debug.
+# Before this file existed the build passed -w, so the real number was never visible.
+baseline=475

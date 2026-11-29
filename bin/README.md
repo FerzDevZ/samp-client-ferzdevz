@@ -58,7 +58,8 @@ bin/patch-apk.sh --gta-apk GTA.apk --framework dist/samp-client-framework.apk --
 
 Refuses unless the game APK declares `com.rockstargames.gtasa` and carries an arm64
 `libGame.so`, and unless the framework carries `libsamp.so` and no `libGame.so`.
-Injects with `zip -0` (stored, a deflated `.so` cannot be mmap'd), `zipalign -p -f 4`,
+Injects with `zip -0` (stored, a deflated `.so` cannot be mmap'd), `zipalign -P 16` (16 KB
+page, falling back to `-p` with a warning on build-tools that lack it),
 signs, then verifies: signature, both libraries present and `Stored`, alignment still
 valid after signing, package unchanged.
 
@@ -144,7 +145,8 @@ inkremental, semuanya 0 warning.
 Menolak kalau APK game tidak mendeklarasikan `com.rockstargames.gtasa` atau tidak
 membawa `libGame.so` arm64, dan menolak kalau framework tidak punya `libsamp.so`
 atau masih punya `libGame.so`. Menyuntik dengan `zip -0` (stored, `.so` yang
-dipadatkan tidak bisa di-mmap), `zipalign -p -f 4`, tanda tangan, lalu verifikasi:
+dipadatkan tidak bisa di-mmap), `zipalign -P 16` (halaman 16 KB, fallback `-p`
+dengan peringatan di build-tools lama), tanda tangan, lalu verifikasi:
 signature, kedua library ada dan `Stored`, alignment masih valid setelah
 ditandatangani, package tidak berubah.
 

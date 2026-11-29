@@ -404,6 +404,8 @@ Three rules make it safe to ship:
 3. While the editor is open, `UI::OnTouchEvent` gives the touch to ImGui only. Handing the same
    touch to the chat box would open the keyboard behind the editor.
 
-Positions are stored as plain `x,y` in the same coordinate space the widgets already use, so the
-editor needs no 640x480-to-screen conversion. `ParsePair` and `FormatPair` share the format, and a
-drag is clamped to the display so a widget cannot be parked off screen.
+Positions are stored as fractions of the display (`0.2539,0.0231`), not pixels, so the same file
+lands in the same corner at 1080p, 1440p or on a tablet. `EncodePair` divides by
+`ImGui::GetIO().DisplaySize`, `DecodePair` multiplies back, and a pair whose component is greater
+than 1.0 is recognised as a legacy pixel value and converted on load. Both paths clamp, so a
+widget cannot be parked off screen, and a NaN or an unknown display size keeps the built-in spot.

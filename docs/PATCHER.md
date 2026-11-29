@@ -49,11 +49,16 @@ file carries the library, that means the wrong ABI split was extracted.
 4. Injects it with `zip -0`, stored, not deflated. A native library must be
    mmap-able straight out of the APK; a deflated one is not, and the app dies with
    `UnsatisfiedLinkError` before any UI.
-5. `zipalign -p -f 4`: page alignment for `.so`, 4-byte alignment for the rest.
+5. `zipalign -P 16 -f 4` (build-tools 35+): 16384-byte page alignment for stored
+   `.so` files, 4-byte alignment for the rest. 16384, not 4096: `-p` means 4096 and
+   a library aligned that way still installs, then fails to mmap on a device with
+   16 KB pages (Android 15/16 on 16 KB hardware). Build-tools older than 35 have no
+   `-P`, so the script falls back to `-p` and prints a warning instead of pretending
+   the APK is 16 KB-aligned.
 6. Signs with `~/.samp-client/patcher.keystore`, created on first run
    (`keytool`, RSA 2048, 10 000 days, mode 600).
 7. Verifies the artifact, not the exit codes: `apksigner verify`, both `.so`
-   present and readable, both `Stored` in the zip, `zipalign -c -p 4` still passes
+   present and readable, both `Stored` in the zip, `zipalign -c -P 16 4` still passes
    after signing, and `aapt2 dump badging` reports `com.ferzdevzgta.game`.
 
 Measured on this machine: framework 28 MB, patched output 37 MB, end to end in
@@ -77,16 +82,18 @@ What replaces each PC-only step:
 | PC step | On the phone |
 |---|---|
 | `zip -0` injection | same `zip -0 -X`, stored |
-| `zipalign -p -f 4` | `apksigner --lib-page-alignment 4096` page aligns the libraries while signing |
+| `zipalign -P 16 -f 4` | `apksigner --lib-page-alignment 16384` page aligns the libraries while signing |
 | `apksigner verify`, `aapt2 dump badging` | `apksigner verify` plus `bin/apk-verify.py`, which reads the zip structures itself |
 
 `bin/apk-verify.py` opens the local header of `lib/arm64-v8a/libGame.so` and asserts
-that the compression method is 0, that the data offset is a multiple of 4096, that the
-bytes match the file that was inserted, and that the package name is in the APK. It
-needs no SDK.
+that the compression method is 0, that the data offset is a multiple of 16384, that the
+bytes match the file that was inserted, and that the package name is declared in
+`AndroidManifest.xml`'s string pool. The 16384 is the part that matters on newer
+hardware: an offset that is a multiple of 4096 passes every check a 4 KB tool reports
+and still fails to load on a device with 16 KB pages. It needs no SDK.
 
 Measured: framework 28 MB in, 36 MB out. The output was checked on a machine with the
-real SDK: `zipalign -c -p 4` passes, `apksigner verify` passes, `aapt2 dump badging`
+real SDK: `zipalign -c -P 16 4` passes, `apksigner verify` passes, `aapt2 dump badging`
 reports `com.ferzdevzgta.game`.
 
 The framework APK still has to come from somewhere. Today that is your own build
@@ -111,7 +118,8 @@ compares content, not timestamps: `git checkout` rewrites every mtime, so a cloc
 would call a fresh framework stale right after switching branches. Pass `--force` when you
 know the difference does not matter. Measured on this machine with the real framework and a
 synthetic GTA split: exit 0, `PASS`, package `com.ferzdevzgta.game`, `libGame.so` stored at
-an offset that is a multiple of 4096.
+an offset that is a multiple of 16384 (16 KB pages, not 4096: the 4 KB value installs and
+then fails to mmap on Android 15/16 hardware with 16 KB pages).
 
 ## Verifications that were run
 
@@ -123,7 +131,7 @@ an offset that is a multiple of 4096.
 | APK with the wrong package | refuse | `FAIL: … is not GTA San Andreas (package 'com.ferzdevzgta.game')` |
 | `build-termux.sh --check-only` | a report | 0 missing tools, "pc needed: none" |
 | `build-termux.sh` with a framework built from another tree | refuse | `FAIL: the source tree changed since this framework was built` |
-| `build-termux.sh --force` with a synthetic GTA split | PASS | exit 0, `PASS`, 36 MB, library offset a multiple of 4096 |
+| `build-termux.sh --force` with a synthetic GTA split | PASS | exit 0, `PASS`, 36 MB, library offset a multiple of 16384 |
 
 ## Limits
 

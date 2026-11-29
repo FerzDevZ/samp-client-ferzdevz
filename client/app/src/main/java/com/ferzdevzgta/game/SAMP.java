@@ -36,9 +36,8 @@ public class SAMP extends GTASA implements HeightProvider.HeightListener {
     }
 
     private void hideLoadingScreen() {
-        runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
+        runOnUiThread(() -> {
+            if (mLoadingScreen != null) {
                 mLoadingScreen.hide();
             }
         });
@@ -48,6 +47,9 @@ public class SAMP extends GTASA implements HeightProvider.HeightListener {
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
+                if (mDialog == null || mAttachEdit == null) {
+                    return;
+                }
                 if (pause) {
                     mDialog.hideWithoutReset();
                     mAttachEdit.hideWithoutReset();
@@ -68,18 +70,28 @@ public class SAMP extends GTASA implements HeightProvider.HeightListener {
     }
 
     public void showDialog(int dialogId, int dialogTypeId, byte[] bArr, byte[] bArr2, byte[] bArr3, byte[] bArr4) {
-        final String caption = new String(bArr);
-        final String content = new String(bArr2);
-        final String leftBtnText = new String(bArr3);
-        final String rightBtnText = new String(bArr4);
+        // The engine hands these over as windows-1251 bytes, the same encoding the response is
+        // written in. Decoding with the platform default turns every non-ASCII name into mojibake.
+        final String caption = new String(bArr, DialogManager.CHARSET);
+        final String content = new String(bArr2, DialogManager.CHARSET);
+        final String leftBtnText = new String(bArr3, DialogManager.CHARSET);
+        final String rightBtnText = new String(bArr4, DialogManager.CHARSET);
         runOnUiThread(() -> { this.mDialog.show(dialogId, dialogTypeId, caption, content, leftBtnText, rightBtnText); });
     }
     private void showEditObject() {
-        runOnUiThread(() -> mAttachEdit.show());
+        runOnUiThread(() -> {
+            if (mAttachEdit != null) {
+                mAttachEdit.show();
+            }
+        });
     }
 
     private void hideEditObject() {
-        runOnUiThread(() -> mAttachEdit.hide());
+        runOnUiThread(() -> {
+            if (mAttachEdit != null) {
+                mAttachEdit.hide();
+            }
+        });
     }
 
 
@@ -139,6 +151,22 @@ public class SAMP extends GTASA implements HeightProvider.HeightListener {
     @Override
     public void onDestroy() {
         Log.i(TAG, "**** onDestroy");
+        // The static instance outlived the Activity and held its window, its views and its GL
+        // context. Dropping it here is what makes a second launch start with a clean object.
+        if (instance == this) {
+            instance = null;
+        }
+        if (mDialog != null) {
+            mDialog.release();
+            mDialog = null;
+        }
+        if (mLoadingScreen != null) {
+            // Its handler posts a delayed "slow" tick; left running it fires into a dead window.
+            mLoadingScreen.destroy();
+            mLoadingScreen = null;
+        }
+        mAttachEdit = null;
+        mHeightProvider = null;
         super.onDestroy();
     }
 

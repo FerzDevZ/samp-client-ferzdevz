@@ -1,40 +1,46 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    package="com.ferzdevzgta.game">
+    xmlns:tools="http://schemas.android.com/tools">
 
-    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="36" />
+    <!-- applicationId, minSdk and targetSdk live in build.gradle.kts. A second copy here used to
+         shadow the Gradle values the moment one of them changed. -->
+
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.hardware.touchscreen.multitouch" android:required="false" />
+    <uses-feature android:glEsVersion="0x00020000" android:required="true" />
 
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
-    <uses-permission android:name="com.google.android.c2dm.permission.RECEIVE" />
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <uses-permission android:name="com.google.android.finsky.permission.BIND_GET_INSTALL_REFERRER_SERVICE" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
-    <uses-permission android:name="android.permission.WAKE_LOCK" />
-    <uses-permission android:name="android.permission.VIBRATE" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />
 
-    <uses-permission-sdk-23 android:name="android.permission.READ_MEDIA_AUDIO" />
-    <uses-permission-sdk-23 android:name="android.permission.READ_MEDIA_VIDEO" />
-    <uses-permission-sdk-23 android:name="android.permission.READ_MEDIA_IMAGES" />
+    <!-- The client reads and writes /storage/emulated/0/GTA. Android 11+ is served by All files
+         access; the legacy pair only matters on API 28-29 and is capped so a newer device is
+         never asked for a permission the platform no longer grants. -->
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:targetApi="30" />
 
-    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
-    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" />
-    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" tools:targetApi="30" />
-
+    <!-- Microphone button in the launcher and voice chat in game. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-    <uses-permission android:name="android.permission.BLUETOOTH" />
-    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" tools:targetApi="31"/>
-    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
-    <uses-permission android:name="com.ferzdevzgta.game.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" android:protectionLevel="signature" />
+    <!-- Menu music: PlaylistHandler queries MediaStore.Audio and asks for READ_MEDIA_AUDIO on
+         API 33+. Declared as a plain permission; the old <uses-permission-sdk-23> element does
+         not match a permission introduced in API 33. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
 
-    <uses-feature android:glEsVersion="0x00020000" android:required="true"/>
+    <!-- androidx.core declares this for registerReceiver(..., RECEIVER_NOT_EXPORTED); repeated
+         here so the level is signature even if the library's copy ever changes. A normal-level
+         copy would be claimable by any app. -->
+    <permission
+        android:name="com.ferzdevzgta.game.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="com.ferzdevzgta.game.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION" />
 
     <application
         android:name="com.ferzdevzgta.game.SampApplication"
@@ -44,16 +50,13 @@
         android:largeHeap="true"
         android:isGame="true"
         android:supportsRtl="true"
-        android:usesCleartextTraffic="true"
         android:hardwareAccelerated="true"
-        android:requestLegacyExternalStorage="true"
         android:allowBackup="true"
+        android:fullBackupContent="@xml/backup_rules"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:networkSecurityConfig="@xml/network_security_config"
         android:appComponentFactory="androidx.core.app.CoreComponentFactory"
         android:theme="@style/Theme.SampLauncher">
-
-        <meta-data
-            android:name="firebase_sessions_enabled"
-            android:value="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"
@@ -107,7 +110,9 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- samp://host:port opens this client and selects that server. -->
+            <!-- samp://host:port opens this client and selects that server. The only activity
+                 that must stay exported: it is what the launcher and the browser call, and it
+                 is the only one that reads Intent data (handleDeepLink). -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
@@ -116,6 +121,8 @@
             </intent-filter>
         </activity>
 
+        <!-- Started only by an explicit Intent from this app (never reads extras), so no other
+             app has a reason to reach it. -->
         <activity
             android:theme="@style/GameActivity"
             android:name="com.rockstargames.gtasa.GameActivity"
@@ -123,7 +130,7 @@
             android:screenOrientation="userLandscape"
             android:configChanges="fontScale|layoutDirection|smallestScreenSize|screenSize|uiMode|screenLayout|orientation|keyboardHidden|keyboard|locale"
             android:documentLaunchMode="never"
-            android:exported="true"
+            android:exported="false"
             android:resizeableActivity="false" />
 
         <activity
@@ -133,7 +140,7 @@
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|uiMode"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustPan"
-            android:exported="true" />
+            android:exported="false" />
 
     </application>
 

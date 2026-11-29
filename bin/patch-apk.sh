@@ -70,6 +70,27 @@ done
 command -v unzip >/dev/null || die "missing unzip"
 command -v zip >/dev/null || die "missing zip"
 
+# --- page alignment: 16 KB, not 4 KB ----------------------------------------
+# A stored .so must start on a multiple of the page size the device uses. `-p`
+# has meant 4096 since it was introduced, and a library aligned that way still
+# mmaps on an older phone, but fails on any device with 16 KB pages (Android
+# 15/16 on 16 KB hardware). `-P <pagesize_kb>` (build-tools 35+) selects the
+# page size explicitly. Detect the flag instead of assuming it: an unknown option
+# makes zipalign exit non-zero, which would look like a broken input.
+ALIGN_KB=16
+ZIPALIGN_USAGE="$("$ZIPALIGN" 2>&1 | head -20 || true)"
+if grep -q -- '-P ' <<<"$ZIPALIGN_USAGE"; then
+  ALIGN_FLAGS=(-P "$ALIGN_KB")
+  ALIGN_DESC="-P $ALIGN_KB (16384-byte pages)"
+else
+  ALIGN_FLAGS=(-p)
+  ALIGN_DESC="-p (4096-byte pages)"
+  printf 'WARNING: this zipalign has no -P flag (build-tools older than 35),\n' >&2
+  printf '         so stored libraries are aligned to 4096 bytes only. The APK installs,\n' >&2
+  printf '         but a device with 16 KB pages fails to mmap libGame.so at launch.\n' >&2
+  printf '         Install build-tools 35+ to get 16384-byte alignment.\n' >&2
+fi
+
 # --- inputs: what is actually in there? -------------------------------------
 echo "== inspecting the game install =="
 # Which APK actually carries the library, and which one declares the package?
@@ -136,9 +157,11 @@ cp "$GAME_SO" "$TMP/inject/lib/arm64-v8a/libGame.so"
 ( cd "$TMP/inject" && zip -0 -X -q "$TMP/work.apk" lib/arm64-v8a/libGame.so ) \
   || die "cannot inject libGame.so"
 
-echo "== aligning (page boundary for .so, 4 bytes for the rest) =="
-"$ZIPALIGN" -p -f 4 "$TMP/work.apk" "$TMP/aligned.apk" >/dev/null || die "zipalign failed"
-"$ZIPALIGN" -c -p -v 4 "$TMP/aligned.apk" >/dev/null || die "alignment check failed"
+echo "== aligning ($ALIGN_DESC for .so, 4 bytes for the rest) =="
+"$ZIPALIGN" "${ALIGN_FLAGS[@]}" -f 4 "$TMP/work.apk" "$TMP/aligned.apk" >/dev/null \
+  || die "zipalign failed with $ALIGN_DESC"
+"$ZIPALIGN" -c "${ALIGN_FLAGS[@]}" -v 4 "$TMP/aligned.apk" >/dev/null \
+  || die "$ALIGN_DESC alignment check failed"
 
 # --- signing key ------------------------------------------------------------
 if [[ ! -f "$KS" ]]; then
@@ -167,7 +190,7 @@ OUT_LIST="$(unzip -l "$TMP/signed.apk")"
 for lib in libsamp.so libGame.so; do
   grep -q "lib/arm64-v8a/$lib" <<<"$OUT_LIST" || die "patched APK is missing $lib"
 done
-# stored, not deflated: zipalign -c -p above proves alignment, this proves storage
+# stored, not deflated: zipalign -c above proves alignment, this proves storage
 for lib in libsamp.so libGame.so; do
   INFO="$(unzip -v "$TMP/signed.apk" "lib/arm64-v8a/$lib")"
   grep -q "lib/arm64-v8a/$lib" <<<"$INFO" || die "cannot read $lib inside the patched APK"
@@ -177,7 +200,8 @@ for lib in libsamp.so libGame.so; do
   log "$lib: stored, uncompressed"
 done
 # signing must not have broken the alignment done before it
-"$ZIPALIGN" -c -p 4 "$TMP/signed.apk" >/dev/null || die "the signed APK is no longer aligned"
+"$ZIPALIGN" -c "${ALIGN_FLAGS[@]}" 4 "$TMP/signed.apk" >/dev/null \
+  || die "the signed APK is no longer aligned ($ALIGN_DESC)"
 PATCHED_PKG="$("$AAPT2" dump badging "$TMP/signed.apk" 2>/dev/null | sed -n "s/^package: name='\([^']*\)'.*/\1/p")"
 [[ "$PATCHED_PKG" == "com.ferzdevzgta.game" ]] || die "patched APK has package $PATCHED_PKG"
 

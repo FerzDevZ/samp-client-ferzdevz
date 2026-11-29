@@ -16,6 +16,9 @@ struct stSettings
 	bool bOnline;
 	bool bAutoAim;
 
+	// audio: 0 forces the audio guard on even when the sound banks exist
+	bool bAudio;
+
 	// gui
 	char szFont[40];
 	float fFontSize;

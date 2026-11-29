@@ -30,6 +30,9 @@ CVehiclePool::~CVehiclePool()
 // 0.3.7
 bool CVehiclePool::New(NEW_VEHICLE* new_veh)
 {
+    // VehicleID is read straight off the network: refuse before the first index
+    if (!new_veh || new_veh->VehicleID >= MAX_VEHICLES) return false;
+
     if (m_pVehicles[new_veh->VehicleID]) {
         //if (pUI) gui->chat()->addDebugMessage("Warning: vehicle %u was not deleted", new_veh->VehicleID);
         Delete(new_veh->VehicleID);
@@ -93,6 +96,8 @@ bool CVehiclePool::New(NEW_VEHICLE* new_veh)
 
 bool CVehiclePool::Delete(VEHICLEID VehicleID)
 {
+    if (VehicleID >= MAX_VEHICLES) return false;
+
     if(!GetSlotState(VehicleID) || !m_pVehicles[VehicleID])
         return false;
 
@@ -128,6 +133,8 @@ void CVehiclePool::AssignSpecialParamsToVehicle(VEHICLEID VehicleID, uint8_t byt
 
 void CVehiclePool::LinkToInterior(VEHICLEID VehicleID, uint8_t byteInterior)
 {
+    if (VehicleID >= MAX_VEHICLES) return;
+
     if (m_bVehicleSlotState[VehicleID] && m_pVehicles[VehicleID]) {
         m_pVehicles[VehicleID]->LinkToInterior(byteInterior);
     }

@@ -17,14 +17,14 @@ Everything below was executed on this machine, not assumed.
 | Item | State |
 |---|---|
 | `libsamp.so` arm64-v8a from source | **yes**, 3.5 MB, 0 warnings |
-| Debug APK | **yes**, 37 MB, `com.ferzdevzgta.game`, label `SA-MP FerzDevZ`, versionName `0.4.0` |
+| Debug APK | **yes**, 38 MB, `com.ferzdevzgta.game`, label `SA-MP FerzDevZ`, versionName `0.5.0` |
 | Clean rebuild, no cache | **yes**, 2m08s, 0 warnings |
 | Telemetry | **removed**, Firebase, AppLovin, Splunk; APK 43 MB → 37 MB |
 | `libsamp.so` builds without Rockstar binary | **yes**, 10s, that is what CI runs |
 | Game data | **not in this repo**, the app downloads it from your own host, see [docs/DATA.md](docs/DATA.md) |
 | On-device data setup | **yes**, variant pick, SHA-256 verify, resumable download, share log |
 | APK in a GitHub Release | **no**, it embeds Rockstar's `libGame.so`, see [docs/LEGAL.md](docs/LEGAL.md) |
-| Wrapper rewrite | **in progress**, 20 of 21 files, only `GameThread` left, `bin/oswrapper-audit.sh` reports the rest, `bin/wrapper-pins.sh` and `bin/jni-pins.py` guard the names |
+| Wrapper rewrite | **in progress**, 20 of 22 files rewritten (3247 lines), 2 derived files left (`GameThread.java`, `input/GamepadInput.java`, 1353 lines), `bin/oswrapper-audit.sh` reports the rest, `bin/wrapper-pins.sh` and `bin/jni-pins.py` guard the names |
 | Patch on the phone | **yes**, `bin/patch-termux.sh` with apksigner, no SDK binaries needed |
 | Choosing a server | **yes**, `ServerBrowserActivity` writes `SAMP/settings.ini` from `SAMP/servers.txt`, no hand-editing |
 | Language | **yes**, Indonesian or English, chosen in the app, stored in `ui_language`, `bin/self-test.sh strings` refuses to let the two resource files drift apart |
@@ -52,8 +52,8 @@ machine from a game APK you own:
 ```bash
 bin/android-build.sh framework        # 1. publishable half -> dist/samp-client-framework.apk (28 MB)
 bin/patch-apk.sh --gta-apk GTA.apk \
-                 --out dist/samp-client-0.4.0.apk      # 2. add libGame.so, realign, re-sign (37 MB)
-adb install -r dist/samp-client-0.4.0.apk              # 3. install
+                 --out dist/samp-client-0.5.0.apk      # 2. add libGame.so, realign, re-sign (35 MB)
+adb install -r dist/samp-client-0.5.0.apk              # 3. install
 adb push cache/full/. /storage/emulated/0/GTA/         # 4. assets, or the app closes on launch
 ```
 
@@ -82,12 +82,12 @@ bin/android-build.sh native     # libsamp.so only, 3.5 MB, that is what CI runs
 | `bin/build-cache.sh …` | the asset tree is complete and matches a SHA-256 manifest |
 | `bin/build-cache.sh --verify` | an existing cache is byte-identical to its manifest |
 | `bin/patch-apk.sh` | the completed APK installs: both native libs stored, aligned, signature valid |
-| `bin/self-test.sh` | manifest parsing, the downloader against a local HTTP server, log rotation, the INI editor, the cache round trip and the patcher refusals, 15 checks, no device |
+| `bin/self-test.sh` | manifest parsing, the downloader against a local HTTP server, log rotation, the INI editor, the cache round trip and the patcher refusals, 37 checks (3 skip with a printed reason on a machine without apksigner, built classes or `libGame.so`), no device |
 
 ## Layout
 
 ```
-client/     the client source (1322 files), see client/README.md
+client/     the client source (1348 files), see client/README.md
 bin/        build, blob-fetch and cache gates, see bin/README.md
 docs/       architecture, build, data, legal, operations, upstream delta
 .github/    CI: compiles libsamp.so, refuses to ship proprietary binaries

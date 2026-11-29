@@ -2,6 +2,73 @@
 
 Versi Inggris: [CHANGELOG.md](CHANGELOG.md).
 
+## 0.5.0
+
+Klien bisa masuk game tanpa data suara, kedua lapisan jaringan membatasi setiap id yang dikirim
+server, dan gate build benar-benar mengukur, bukan mencetak klaim.
+
+### Crash di layar loading
+
+- `SIGSEGV` di `0x28` yang dilaporkan adalah `CAEMP3BankLoader::LoadSoundBank` membaca bank null dari
+  `CAEPedWeaponAudioEntity::Initialise` saat `CGame::Initialise`. Itu terjadi pada data tree tanpa
+  folder `audio/`, yaitu persis varian cache `lite`.
+- `CAudioEngine::Initialise`, `CAEAudioHardware::Initialise`, `CAEPedWeaponAudioEntity::Initialise`
+  dan `CAEMP3BankLoader::LoadSoundBank` sekarang dilewati kalau direktori bank tidak ada, dan
+  `CAudioEngine::Service` tidak lagi melayani engine yang belum jadi. `[client] audio = 0` memaksa
+  jalur yang sama walau data audio lengkap.
+- `docs/DATA.md` menulis `lite` membuat "gameplay dan SA-MP tidak terpengaruh". Itu salah; klaimnya
+  sudah dihapus.
+
+### Daftar server
+
+- Paket query-nya 12 byte dengan opcode dobel. SA-MP menjawab 11 byte. Test JVM yang mengunci panjang
+  salah itu sekarang membandingkan seluruh paket dengan fixture.
+
+### Apa pun yang dikirim server
+
+- Setiap id yang masuk ke array diperiksa batasnya lebih dulu: pool player, vehicle, actor, gangzone
+  dan object, termasuk off-by-one di `GetAt`/`GetSlotState` dan `strcpy` nama pemain.
+- 59 pemanggilan `BitStream::Read` yang hasilnya diabaikan sekarang menghentikan handler kalau field
+  itu angka yang jadi indeks, panjang, atau alamat.
+- Vehicle sync tidak lagi men-dereference ped pemain yang belum ada, marker sync tidak bisa
+  menentukan jumlah iterasinya sendiri, dan paket voice yang ditolak di-deallocate, bukan bocor dari
+  pool RakNet.
+- Id paket tak dikenal dicatat sekali masing-masing, tidak hilang diam-diam.
+
+### Voice
+
+- Pompa render yang menggerakkan `Plugin::MainLoop` dikomentari, jadi capture, playback dan PTT tidak
+  pernah jalan. Sekarang hidup lagi, dengan syarat `pNetGame` sudah ada.
+- Mikrofon sekarang menghormati `[gui] VoiceChatEnable` saat connect, saat mulai merekam, dan di kedua
+  jalur PTT, jadi server tidak bisa membuka mic yang dimatikan pemain.
+- Socket voice punya timeout terima 500 ms dan thread-nya di-join, bukan di-detach.
+
+### Gate
+
+- `samp/CMakeLists.txt` tidak lagi memakai `-w` atau `-s`: warning jadi nyata dan debug symbol tidak
+  dibuang. Build jujur pertama mengukur **475** diagnostik unik, dicatat sebagai ratchet di
+  `client/warn-baseline.txt`; build gagal kalau angkanya naik.
+- Setiap APK yang dibangun disejajarkan ke halaman 16384 byte (`zipalign -P 16`, fallback dengan
+  peringatan), dan `bin/apk-verify.py` memeriksa nama paket di string pool manifest, bukan di seluruh
+  file.
+- Guard CI yang selalu merah (`git ls-files` tetap exit 0 walau tidak match) sekarang memeriksa
+  output, self-test tidak lagi butuh artefak `dist/` untuk membuktikan kontrak patcher-nya, dan
+  seksi yang di-skip dihitung, bukan disembunyikan.
+- `bin/fetch-blobs.sh` mem-pin commit upstream dan memeriksa daftar sha256; `bin/build-termux.sh`
+  menolak http biasa dan mewajibkan digest sebelum mem-patch APK.
+
+### Aplikasi
+
+- `settings.ini` dan `servers.txt` ditulis lewat file sementara lalu atomic move; impor profil yang
+  gagal tidak lagi mengosongkan file yang akan digantinya.
+- Diagnostics mengumpulkan data di worker thread dan membaca log sekali dari ekor, jadi layar tidak
+  bisa ANR pada `logcat.txt` besar.
+- Sakelar voice tidak lagi menyimpan `false` sementara UI menampilkan `true`, dua activity yang
+  diekspor tanpa alasan sekarang internal, FileProvider hanya membuka `GTA/` bukan seluruh storage,
+  dan dua belas izin tak terpakai dihapus.
+- Posisi HUD disimpan sebagai fraksi layar, jadi tata letak dari editor bertahan di resolusi lain;
+  nilai piksel lama dikonversi sekali saat load.
+
 ## 0.4.0
 
 Widget yang kamu lihat sepanjang game bisa digeser sendiri, daftar model server 0.3.DL bisa diperiksa
