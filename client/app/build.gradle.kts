@@ -14,8 +14,8 @@ android {
         // One counter from CI, never a branch-local number: a hotfix branch that reuses the last
         // uploaded code is rejected by Play. BUILD_NUMBER starts at 1, so the offset keeps a CI
         // build above the last hand-uploaded code (4) and leaves local builds at 4.
-        versionCode = 5 + (System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 0)
-        versionName = System.getenv("VERSION_NAME") ?: "0.5.0"
+        versionCode = 6 + (System.getenv("BUILD_NUMBER")?.toIntOrNull() ?: 0)
+        versionName = System.getenv("VERSION_NAME") ?: "0.5.1"
 
         multiDexEnabled = true
 

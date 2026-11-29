@@ -2,6 +2,34 @@
 
 Versi Inggris: [CHANGELOG.md](CHANGELOG.md).
 
+## 0.5.1
+
+Crash kedua di layar loading, dan tool yang menjelaskan sebabnya sebelum kamu menjalankan klien.
+
+### Crash texture database
+
+- `CGame::InitialiseRenderWare` memanggil `TextureDatabaseRuntime::Load` untuk tujuh database
+  (`samp`, `mobile`, `txd`, `gta3`, `gta_int`, `player`, `menu`) tanpa memeriksa apakah file
+  `.tmb`-nya ada. Kalau `texdb/player/player.dxt.tmb` hilang, file gagal dibuka tetapi
+  `TextureDatabaseRuntime::SortEntries` tetap dipanggil dan fault di `0xee6` — inilah
+  "loading lalu balik ke menu" pada data tree yang hanya punya daftar `.txt`.
+- Setiap pemuatan sekarang diperiksa dulu (`<db>.pvr.tmb`, `.etc.tmb`, `.dxt.tmb`, `.unc.tmb`,
+  `.tmb`). Database yang hilang dilewati dengan pesan `TextureDB <name> missing, skipped`;
+  tekstur dari database itu tidak muncul, tetapi klien tetap jalan.
+
+### Memeriksa data tree sebelum main
+
+- `bin/data-check.py` menelusuri `/storage/emulated/0/GTA` dan melaporkan `OK`/`MISSING`/`EMPTY`/
+  `OPTIONAL` per grup, file yang tidak ditemukan beserta path absolutnya, dan verdict
+  (`READY`, `READY (audio disabled)`, `NOT READY`). `--variant lite` membuat `audio/` opsional,
+  `--json` mengeluarkan data yang sama untuk skrip. Exit `0` siap, `1` belum siap, `2` argumen salah.
+
+### Dokumentasi
+
+- `docs/DATA.md` dan `docs/id/DATA.md` sekarang mendokumentasikan `texdb/`: tujuh database, encoding
+  `unc`/`dxt`/`pvr`/`etc`, akibat database yang hilang, dan cara memeriksa tree dengan
+  `bin/data-check.py`.
+
 ## 0.5.0
 
 Klien bisa masuk game tanpa data suara, kedua lapisan jaringan membatasi setiap id yang dikirim

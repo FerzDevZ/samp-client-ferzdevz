@@ -38,6 +38,131 @@ adb push cache/full/. /storage/emulated/0/GTA/
 Input yang diterima: `--apk` (aset dibaca dari `assets/`), `--obb` (file expansion),
 atau `--dir` (tree yang sudah diekstrak).
 
+## Database tekstur (`texdb/`)
+
+`texdb/` menyimpan database tekstur hasil kompilasi yang dibaca klien: satu
+direktori per database, isinya sudah dikonversi ke encoding GPU saat build.
+
+`CGame::InitialiseRenderWare` memuat tujuh di antaranya, dengan urutan ini
+(`client/app/src/main/cpp/samp/game/game.cpp:772`):
+
+| Database | Format yang diminta |
+|---|---|
+| `samp` | `DF_Default` |
+| `mobile` | `DF_Default` |
+| `txd` | `DF_Default` |
+| `gta3` | `DF_Default` |
+| `gta_int` | `DF_Default` |
+| `player` | `DF_PVR` |
+| `menu` | `DF_PVR` |
+
+`texdb/cutscene/` juga harus ada: log crash yang diuraikan di bawah menunjukkan
+direktori itu ikut dimuat, dan `bin/data-check.py:64` mewajibkannya, jadi satu
+instalasi butuh delapan direktori.
+
+`TextureDatabaseFormat` (`client/app/src/main/cpp/samp/game/Textures/TextureDatabase.h:18`)
+mendaftar encoding hasil kompilasi: `unc` (mentah), `dxt`, `360`, `ps3`, `pvr`,
+`etc`. `DF_PVR` itu permintaan, bukan jaminan: mesin jatuh ke encoding lain dan
+membuka file thumbs mana pun yang bisa didekode HP-nya.
+
+Jadi tiap database adalah direktori berisi satu file thumbs per encoding, dinamai
+mengikuti direktorinya:
+
+```
+texdb/<db>/<db>.unc.tmb    mentah, tanpa kompresi
+texdb/<db>/<db>.dxt.tmb    DXT
+texdb/<db>/<db>.pvr.tmb    PVRTC
+texdb/<db>/<db>.etc.tmb    ETC
+```
+
+Skemanya dicerminkan dari mesin di
+`client/app/src/main/cpp/samp/game/Textures/TextureDatabase.cpp:12`; direktori
+`src/` di sebelahnya menyimpan PNG lepas yang bisa dipakai mesin sebagai
+cadangan. `texdb/` bukan opsional dan bukan cache yang dibangun ulang klien:
+tree tanpa folder itu tidak lengkap, seberapa sehat pun sisa isinya.
+
+### Kalau satu database hilang
+
+Sampai `0.5.0` pemuatan berjalan tanpa cek keberadaan: direktori database tanpa
+file thumbs masuk ke `TextureDatabaseRuntime::SortEntries` tanpa apa pun untuk
+diurutkan, dan klien mati di situ. Itulah bentuk crash yang dilaporkan dari HP
+dengan tree tidak lengkap, `samp`, `mobile`, `txd`, `gta3`, `gta_int` dan
+`cutscene` termuat, `texdb/player/player.dxt.tmb` tidak ada, dan proses kena
+`SIGSEGV` di `0xee6` dalam `TextureDatabaseRuntime::SortEntries`. Layar loading
+tidak memberi petunjuk ada direktori yang hilang; satu-satunya tanda adalah
+alamat crash-nya.
+
+`0.5.1` menambah guard. `IsTextureDatabasePresent` (`game.cpp:741`) memeriksa
+`texdb/<db>/<db>.pvr.tmb`, `.etc.tmb`, `.dxt.tmb`, `.unc.tmb` dan `.tmb`, lalu
+`LoadTextureDatabaseIfPresent` (`game.cpp:755`) melewati pemuatan kalau tidak ada
+satu pun, dengan satu baris log:
+
+```
+TextureDB player missing, skipped
+```
+
+Klien tetap masuk, dan tekstur milik database itu tidak pernah muncul. Database
+`player` yang dilewati berarti tidak ada tekstur ped, bukan crash kedua, jadi
+"masuk tapi ped-nya tanpa tekstur" adalah gejala pasca-`0.5.1` untuk direktori
+hilang yang sama.
+
+Kedua varian membawa `texdb/` yang sama; `bin/build-cache.sh` hanya membuang
+`audio/` dan `movies/` (`bin/build-cache.sh:126`), jadi `lite` tidak pernah
+menjelaskan database yang hilang.
+
+### Memeriksa tree dengan `bin/data-check.py`
+
+```bash
+bin/data-check.py --root /storage/emulated/0/GTA --variant lite
+bin/data-check.py --root cache/full --variant full --json
+```
+
+| Flag | Arti |
+|---|---|
+| `--root <dir>` | tree yang diperiksa; default `/storage/emulated/0/GTA` |
+| `--variant full\|lite` | `full` juga mewajibkan bank audio, `lite` tidak; default `full` |
+| `--json` | dokumen machine-readable di stdout, bukan tabel |
+
+Untuk tiap `texdb/<db>/` ia butuh minimal satu `<db>.*.tmb`, sama dengan yang
+diperiksa klien sendiri, dan ia menyebut tiap file yang tidak ada atau kosong:
+
+```
+data-check: /storage/emulated/0/GTA (variant lite)
+
+GROUP                STATUS      FILES         SIZE
+---------------------------------------------------
+SAMP/                OK             12       1.8 MB
+...
+texdb/samp           OK              1       2.4 MB
+...
+texdb/player         EMPTY           0          0 B
+...
+
+MISSING (0)
+  none
+
+EMPTY (1)
+  /storage/emulated/0/GTA/texdb/player/player.*.tmb  (no .tmb file in texdb/player)
+
+verdict: NOT READY (texdb/player/player.*.tmb empty)
+```
+
+Angka jumlah dan ukuran mengikuti isi tree; yang tetap hanya kolom dan judul dua
+daftar itu.
+
+| Exit | Arti |
+|---|---|
+| `0` | `READY`, atau `READY (audio disabled)` untuk tree `lite` |
+| `1` | `NOT READY`: ada yang wajib hilang atau kosong, tiap item disebut |
+| `2` | pemeriksaan tidak bisa jalan: argumen salah, atau `--root` tidak ada / bukan direktori |
+
+Tool ini menjawab pertanyaan yang tidak bisa dijawab log crash: apakah
+`texdb/player/` memang tidak pernah ada di tree, atau ada tapi kosong. Jalankan
+pada cache sebelum `adb push` dan pada tree HP sesudahnya, lalu biarkan exit code
+yang memutuskan di script; `--json` mengeluarkan `root`, `variant`, `ready`,
+`verdict`, `groups`, `totals` dan `warnings` untuk apa pun yang perlu mem-parse
+hasilnya.
+
 ## full dan lite
 
 | Varian | Isi | Ukuran kasar | Kompromi |
@@ -72,6 +197,21 @@ audio = 1        ; 0 mematikan audio walau data lengkap
 ```
 
 Set `0` kalau HP menggantung saat membuka device audio.
+
+`audio/` opsional untuk `lite` dan wajib untuk `full` di `bin/data-check.py`.
+Tree boleh menulisnya dengan huruf besar atau kecil: klien memeriksa `audio`,
+`AUDIO`, `audio/sfx` dan `AUDIO/SFX`
+(`client/app/src/main/cpp/samp/settings.cpp:19`). Kalau tidak ada satu pun, ia
+menulis dua baris ke log, berurutan:
+
+```
+Audio data not found under /storage/emulated/0/GTA/, audio disabled
+Audio guard: disabled
+```
+
+`Audio guard: disabled` pada instalasi `lite` adalah hasil yang diharapkan, bukan
+kesalahan: sisa game tetap jalan, hanya radio dan suara senjata ped yang hilang.
+Baris yang sama muncul pada instalasi `full` dengan `[client] audio = 0`.
 
 ## Manifest
 

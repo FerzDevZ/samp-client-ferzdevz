@@ -731,6 +731,35 @@ void LightsCreate(RpWorld* world) {
 
 void InitGui();
 
+// A TextureDatabaseRuntime::Load on a database whose .tmb is absent opens a
+// failed file and still calls SortEntries() on the empty entry array, which
+// faults at 0xee6 inside TextureDatabaseRuntime::SortEntries(bool) during
+// CGame::InitialiseRenderWare -> "loading, then back to the menu". Probe the
+// file names the engine derives from the database name (it falls back across
+// formats, as the dxt attempt in LoadThumbs shows) and skip the Load when none
+// of them exists. Order and format of the surviving Loads are unchanged.
+static bool IsTextureDatabasePresent(const char* name) {
+    static const char* kSuffixes[] = {
+        ".pvr.tmb", ".etc.tmb", ".dxt.tmb", ".unc.tmb", ".tmb"
+    };
+
+    char path[512];
+    for (size_t i = 0; i < ARRAY_SIZE(kSuffixes); ++i) {
+        snprintf(path, sizeof(path), "%stexdb/%s/%s%s", g_pszStorage, name, name, kSuffixes[i]);
+        if (access(path, F_OK) == 0)
+            return true;
+    }
+    return false;
+}
+
+static void LoadTextureDatabaseIfPresent(const char* name, TextureDatabaseFormat format) {
+    if (!IsTextureDatabasePresent(name)) {
+        Log("TextureDB %s missing, skipped", name);
+        return;
+    }
+    TextureDatabaseRuntime::Load(name, false, format);
+}
+
 bool CGame::InitialiseRenderWare() {
     Log("InitialiseRenderWare ..");
 	CScene& Scences = *reinterpret_cast<CScene*>(g_libGTASA + 0xCD0868);
@@ -740,13 +769,13 @@ bool CGame::InitialiseRenderWare() {
     CTxdStore::Initialise();
     CVisibilityPlugins::Initialise();
 
-    TextureDatabaseRuntime::Load("samp", false, TextureDatabaseFormat::DF_Default);
-    TextureDatabaseRuntime::Load("mobile", false, TextureDatabaseFormat::DF_Default);
-    TextureDatabaseRuntime::Load("txd", false, TextureDatabaseFormat::DF_Default);
-    TextureDatabaseRuntime::Load("gta3", false, TextureDatabaseFormat::DF_Default);
-    TextureDatabaseRuntime::Load("gta_int", false, TextureDatabaseFormat::DF_Default);
-    TextureDatabaseRuntime::Load("player", false, TextureDatabaseFormat::DF_PVR);
-    TextureDatabaseRuntime::Load("menu", false, TextureDatabaseFormat::DF_PVR);
+    LoadTextureDatabaseIfPresent("samp", TextureDatabaseFormat::DF_Default);
+    LoadTextureDatabaseIfPresent("mobile", TextureDatabaseFormat::DF_Default);
+    LoadTextureDatabaseIfPresent("txd", TextureDatabaseFormat::DF_Default);
+    LoadTextureDatabaseIfPresent("gta3", TextureDatabaseFormat::DF_Default);
+    LoadTextureDatabaseIfPresent("gta_int", TextureDatabaseFormat::DF_Default);
+    LoadTextureDatabaseIfPresent("player", TextureDatabaseFormat::DF_PVR);
+    LoadTextureDatabaseIfPresent("menu", TextureDatabaseFormat::DF_PVR);
 
     const auto camera = RwCameraCreate();
     if (!camera) {

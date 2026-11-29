@@ -2,6 +2,34 @@
 
 Indonesian version: [CHANGELOG.id.md](CHANGELOG.id.md).
 
+## 0.5.1
+
+The second crash on the loading screen, and a tool that says why before you launch.
+
+### Texture database crash
+
+- `CGame::InitialiseRenderWare` called `TextureDatabaseRuntime::Load` for seven databases
+  (`samp`, `mobile`, `txd`, `gta3`, `gta_int`, `player`, `menu`) without checking that the
+  `.tmb` file exists. A missing `texdb/player/player.dxt.tmb` opened a failed file and still
+  reached `TextureDatabaseRuntime::SortEntries`, which faulted at `0xee6` — "loading, then back
+  to the menu" on a data tree that only has the `.txt` listings.
+- Each load is now probed first (`<db>.pvr.tmb`, `.etc.tmb`, `.dxt.tmb`, `.unc.tmb`, `.tmb`).
+  A missing database is skipped with `TextureDB <name> missing, skipped`; the textures it would
+  have supplied are absent, the client keeps running.
+
+### Checking a data tree before launching
+
+- `bin/data-check.py` walks `/storage/emulated/0/GTA` and reports `OK`/`MISSING`/`EMPTY`/
+  `OPTIONAL` per group, the files it could not find by absolute path, and a verdict
+  (`READY`, `READY (audio disabled)`, `NOT READY`). `--variant lite` treats `audio/` as optional,
+  `--json` emits the same data for scripts. Exit `0` ready, `1` not ready, `2` bad arguments.
+
+### Docs
+
+- `docs/DATA.md` and `docs/id/DATA.md` now document `texdb/`: the seven databases, the
+  `unc`/`dxt`/`pvr`/`etc` encodings, what a missing database does, and how to check a tree with
+  `bin/data-check.py`.
+
 ## 0.5.0
 
 The client boots without sound data, both network layers bound every id a server can send, and the
