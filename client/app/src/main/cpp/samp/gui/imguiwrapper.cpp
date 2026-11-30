@@ -5,6 +5,10 @@
 #include "game/game.h"
 #include "net/netgame.h"
 
+#include <dirent.h>
+#include <unistd.h>
+#include <cctype>
+
 // voice
 #include "voice/MicroIcon.h"
 #include "voice/SpeakerList.h"
@@ -13,6 +17,67 @@
 
 extern UI* pUI;
 extern CNetGame* pNetGame;
+
+// Returns a path ImGui can actually open, or nullptr when nothing usable is on disk.
+// ImGui asserts on an unreadable font file, so the caller must never pass it one.
+// Order: the exact path, then a case-insensitive match in the same directory (the
+// shipped tree has "Arial.ttf" while the client asks for "arial_bold.ttf"), then the
+// same file name under <storage>fonts/ which is where the portable packs keep fonts.
+static std::string s_resolvedFont;
+
+const char* ResolveFontPath(const std::string& requested)
+{
+	if (requested.empty())
+		return nullptr;
+
+	if (access(requested.c_str(), F_OK) == 0)
+		return requested.c_str();
+
+	const size_t slash = requested.find_last_of('/');
+	const std::string directory = (slash == std::string::npos) ? std::string(".") : requested.substr(0, slash);
+	const std::string wanted = (slash == std::string::npos) ? requested : requested.substr(slash + 1);
+	const std::string lowerWanted = [&] {
+		std::string s = wanted;
+		for (char& c : s) c = (char)tolower((unsigned char)c);
+		return s;
+	}();
+
+	const auto matches = [&](const std::string& candidate) {
+		if (candidate.size() < 4)
+			return false;
+		std::string lower = candidate;
+		for (char& c : lower) c = (char)tolower((unsigned char)c);
+		return lower == lowerWanted;
+	};
+
+	DIR* dir = opendir(directory.c_str());
+	if (dir != nullptr)
+	{
+		struct dirent* entry;
+		while ((entry = readdir(dir)) != nullptr)
+		{
+			if (!matches(entry->d_name))
+				continue;
+			s_resolvedFont = directory + "/" + entry->d_name;
+			closedir(dir);
+			Log("Font: requested %s, using %s", wanted.c_str(), s_resolvedFont.c_str());
+			return s_resolvedFont.c_str();
+		}
+		closedir(dir);
+	}
+
+	// Portable packs keep the ttf set at <storage>fonts/ even when SAMP/fonts is thin.
+	const std::string storage = (g_pszStorage && g_pszStorage[0]) ? g_pszStorage : "/storage/emulated/0/GTA/";
+	const std::string alternate = storage + "fonts/" + wanted;
+	if (access(alternate.c_str(), F_OK) == 0)
+	{
+		s_resolvedFont = alternate;
+		Log("Font: requested %s, using %s", wanted.c_str(), s_resolvedFont.c_str());
+		return s_resolvedFont.c_str();
+	}
+
+	return nullptr;
+}
 
 
 ImGuiWrapper::ImGuiWrapper(const ImVec2& display_size, const std::string& font_path)
@@ -57,8 +122,22 @@ bool ImGuiWrapper::initialize()
                     0
             };
 
-    ImFont* font = io.Fonts->AddFontFromFileTTF(m_fontPath.c_str(),
-                                                UISettings::fontSize(), &fontCfg, ranges);
+    // AddFontFromFileTTF() asserts when the file cannot be read, and an assert here is
+    // SIGABRT before the first frame: a data tree without SAMP/fonts/arial_bold.ttf took
+    // the client down inside InitGui after the texture databases had already loaded.
+    // Never hand ImGui a path that does not exist: resolve the name, then fall back to
+    // the embedded font, which always renders.
+    const char* fontPath = ResolveFontPath(m_fontPath);
+    ImFont* font = nullptr;
+    if (fontPath != nullptr)
+    {
+        font = io.Fonts->AddFontFromFileTTF(fontPath, UISettings::fontSize(), &fontCfg, ranges);
+    }
+    if (font == nullptr)
+    {
+        Log("Font %s missing, using the embedded ImGui font", m_fontPath.c_str());
+        font = io.Fonts->AddFontDefault();
+    }
 
     if (font == nullptr)
     {

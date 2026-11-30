@@ -2,6 +2,29 @@
 
 Versi Inggris: [CHANGELOG.md](CHANGELOG.md).
 
+## 0.5.5
+
+Crash setelah database tekstur mulai dimuat sudah hilang; yang berikutnya adalah font.
+
+### Yang ditunjukkan log
+
+- Guard texdb berjalan: `TextureDB guard: Load hook installed`, `Urez: keeping the stock pvr
+  literals`, `TextureDB cutscene missing, skipped (6)`. Tidak ada lagi `SIGSEGV 0xee6`.
+- Lalu `SIGABRT` di `ImFontAtlas::AddFontFromFileTTF` dari `ImGuiWrapper::initialize` di dalam
+  `InitGui`. Klien meminta `SAMP/fonts/arial_bold.ttf`, sedangkan paket hanya membawa `Arial.ttf`
+  dan `arial_rus.ttf`. ImGui melakukan assert pada file font yang tidak terbaca, dan assert itu
+  adalah abort sebelum frame pertama.
+
+### Perbaikan
+
+- `ResolveFontPath()` memeriksa font yang diminta, lalu pencocokan tanpa membedakan huruf besar
+  kecil di direktori yang sama, lalu `<storage>fonts/<nama>`, dan
+  `ImGuiWrapper::initialize` jatuh ke `AddFontDefault()` bila tidak ada yang ditemukan, dengan
+  log `Font <nama> missing, using the embedded ImGui font`. `SAMP/fonts/` yang minim tidak bisa
+  lagi mematikan klien.
+- Kedua paket sekarang membawa `SAMP/fonts/arial_bold.ttf` (352 KB) supaya font yang dimaksud
+  benar-benar dipakai.
+
 ## 0.5.4
 
 Crash di layar loading setelah data diunduh. Guard yang seharusnya mencegahnya dipasang pada

@@ -2,6 +2,27 @@
 
 Indonesian version: [CHANGELOG.id.md](CHANGELOG.id.md).
 
+## 0.5.5
+
+The crash after the texture databases started loading is gone; the next one was a font.
+
+### What the log showed
+
+- The texdb guard ran: `TextureDB guard: Load hook installed`, `Urez: keeping the stock pvr
+  literals`, `TextureDB cutscene missing, skipped (6)`. No more `SIGSEGV 0xee6`.
+- Then `SIGABRT` in `ImFontAtlas::AddFontFromFileTTF` from `ImGuiWrapper::initialize` inside
+  `InitGui`. The client asks for `SAMP/fonts/arial_bold.ttf`; the packs ship `Arial.ttf` and
+  `arial_rus.ttf`. ImGui asserts on an unreadable font file, and that assert is an abort before
+  the first frame.
+
+### Fix
+
+- `ResolveFontPath()` checks the requested font, then a case-insensitive match in the same
+  directory, then `<storage>fonts/<name>`, and `ImGuiWrapper::initialize` falls back to
+  `AddFontDefault()` when nothing is found, logging `Font <name> missing, using the embedded
+  ImGui font`. A thin `SAMP/fonts/` can no longer take the client down.
+- Both packs now carry `SAMP/fonts/arial_bold.ttf` (352 KB) so the intended font is used.
+
 ## 0.5.4
 
 The loading-screen crash after downloading data. The guard that was supposed to stop it sat on a
