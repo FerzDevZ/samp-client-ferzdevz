@@ -371,19 +371,13 @@ public class MainActivity extends AppCompatActivity {
                 requestManageStoragePermission();
             }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            String[] permissions;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                permissions = new String[]{
-                        android.Manifest.permission.READ_MEDIA_IMAGES,
-                        android.Manifest.permission.READ_MEDIA_VIDEO,
-                        android.Manifest.permission.READ_MEDIA_AUDIO
-                };
-            } else {
-                permissions = new String[]{
-                        android.Manifest.permission.READ_EXTERNAL_STORAGE,
-                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE
-                };
-            }
+            // API 23-29 only: the legacy storage pair is what the manifest declares up to 32.
+            // Media permissions introduced in 33 are never requested here, and the game's own
+            // files are reached through All files access on 30+.
+            String[] permissions = new String[]{
+                    android.Manifest.permission.READ_EXTERNAL_STORAGE,
+                    android.Manifest.permission.WRITE_EXTERNAL_STORAGE
+            };
 
             boolean allGranted = true;
             for (String perm : permissions) {

@@ -2,6 +2,44 @@
 
 Indonesian version: [CHANGELOG.id.md](CHANGELOG.id.md).
 
+## 0.5.6
+
+The menu crash after the font was fixed: audio hooks that existed but were installed too late.
+
+### What the log showed
+
+- 0.5.5 resolved the font (`Font: requested arial_bold.ttf, using .../fonts/arial_bold.ttf`).
+- Then `SIGSEGV 0x1f` in `CAEFrontendAudioEntity::AddAudioEvent` from `CAudioEngine::Service`
+  from `FrontendIdle`, right after `CAudioEngine::Initialise skipped (audio disabled)`.
+
+### Why the guard missed it
+
+- Every audio hook was registered in `InstallMiscHooks()`, which runs from
+  `CGame::StartGame → InstallHooks()`. `FrontendIdle` calls the audio service at the **menu**,
+  before `StartGame` exists, so at that moment the hook had never been installed. The hook body
+  was fine; it simply was not there yet.
+- The `Service` hook also had the wrong ABI: `uintptr(*)(uintptr_t)` for `void CAudioEngine::Service(void)`.
+
+### Fix
+
+- All audio guards moved to `InstallAudioGuardHooks()`, called from `InstallSpecialHooks()` at load
+  time: `CAudioEngine::Initialise`, `CAEAudioHardware::Initialise`, `CAEMP3BankLoader::LoadSoundBank`,
+  `CAEPedWeaponAudioEntity::Initialise`, `CAudioEngine::Service`,
+  `CAEFrontendAudioEntity::AddAudioEvent`, `CAudioEngine::ReportFrontendAudioEvent`,
+  `CAEAudioHardware::Service`, `CAESoundManager::Service`, `CAEMP3BankLoader::Service`,
+  `CAEPedAudioEntity::Service`, `CAEPedWeaponAudioEntity::Service`,
+  `CAEVehicleAudioEntity::Service`. Every one logs `Audio guard: <name> hook installed` or
+  `FAILED (symbol not found)`, so a silent resolve failure cannot pass as a fix again.
+- Signatures corrected to the real ABI (`thiz` in x0, `void` return), verified against the
+  disassembly of the crashing frame.
+- With audio on, each hook forwards to the original untouched.
+
+### Permissions
+
+- `READ_MEDIA_AUDIO` is gone from the manifest and from `PlaylistHandler`, which was only there for
+  menu music this client never plays. The boot-time "allow access to music and audio" dialog is
+  gone. `RECORD_AUDIO` stays for voice chat and is requested only when voice is switched on.
+
 ## 0.5.5
 
 The crash after the texture databases started loading is gone; the next one was a font.

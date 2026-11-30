@@ -2,6 +2,45 @@
 
 Versi Inggris: [CHANGELOG.md](CHANGELOG.md).
 
+## 0.5.6
+
+Crash di menu setelah font diperbaiki: hook audio ada, tapi dipasang terlalu lambat.
+
+### Yang ditunjukkan log
+
+- 0.5.5 menyelesaikan masalah font (`Font: requested arial_bold.ttf, using .../fonts/arial_bold.ttf`).
+- Lalu `SIGSEGV 0x1f` di `CAEFrontendAudioEntity::AddAudioEvent` dari `CAudioEngine::Service`
+  dari `FrontendIdle`, tepat setelah `CAudioEngine::Initialise skipped (audio disabled)`.
+
+### Kenapa guard-nya terlewat
+
+- Semua hook audio didaftarkan di `InstallMiscHooks()`, yang berjalan dari
+  `CGame::StartGame → InstallHooks()`. `FrontendIdle` memanggil audio service di **menu**,
+  sebelum `StartGame` ada, jadi saat itu hook belum pernah dipasang. Isi hook-nya benar; ia
+  hanya belum ada.
+- Hook `Service` juga memakai ABI yang salah: `uintptr(*)(uintptr_t)` untuk `void CAudioEngine::Service(void)`.
+
+### Perbaikan
+
+- Semua guard audio dipindah ke `InstallAudioGuardHooks()` yang dipanggil dari
+  `InstallSpecialHooks()` saat library dimuat: `CAudioEngine::Initialise`,
+  `CAEAudioHardware::Initialise`, `CAEMP3BankLoader::LoadSoundBank`,
+  `CAEPedWeaponAudioEntity::Initialise`, `CAudioEngine::Service`,
+  `CAEFrontendAudioEntity::AddAudioEvent`, `CAudioEngine::ReportFrontendAudioEvent`,
+  `CAEAudioHardware::Service`, `CAESoundManager::Service`, `CAEMP3BankLoader::Service`,
+  `CAEPedAudioEntity::Service`, `CAEPedWeaponAudioEntity::Service`,
+  `CAEVehicleAudioEntity::Service`. Masing-masing mencatat `Audio guard: <nama> hook installed`
+  atau `FAILED (symbol not found)`, supaya kegagalan senyap tidak lagi lolos sebagai perbaikan.
+- Signature dibetulkan sesuai ABI nyata (`thiz` di x0, return `void`), diverifikasi terhadap
+  disassembly frame yang crash.
+- Saat audio aktif, setiap hook meneruskan ke fungsi aslinya tanpa perubahan.
+
+### Izin
+
+- `READ_MEDIA_AUDIO` dihapus dari manifest dan dari `PlaylistHandler`; izin itu hanya untuk musik
+  menu yang tidak pernah diputar klien ini. Dialog "izinkan akses musik dan audio" saat boot
+  hilang. `RECORD_AUDIO` tetap ada untuk voice chat dan hanya diminta saat voice diaktifkan.
+
 ## 0.5.5
 
 Crash setelah database tekstur mulai dimuat sudah hilang; yang berikutnya adalah font.

@@ -2056,6 +2056,15 @@ static void LogAudioSkipOnce(bool* pLogged, const char* szWhat)
     Log("%s skipped (audio disabled)", szWhat);
 }
 
+// shadowhook leaves *orig null when it cannot resolve the symbol and says
+// nothing. Every guard below therefore reports its own install result, the same
+// way the TextureDB guard does; a missing line means the guard does not exist.
+static void LogAudioGuardInstall(const char* szWhat, const void* pOriginal)
+{
+    if (pOriginal) Log("Audio guard: %s hook installed", szWhat);
+    else           Log("Audio guard: %s hook FAILED (symbol not found)", szWhat);
+}
+
 // CAudioEngine::Initialise() -> void
 void (*CAudioEngine__Initialise)();
 void CAudioEngine__Initialise_hook()
@@ -2108,6 +2117,214 @@ void CAEPedWeaponAudioEntity__Initialise_hook(uintptr_t thiz, uintptr_t pEntity)
         return;
     }
     CAEPedWeaponAudioEntity__Initialise(thiz, pEntity);
+}
+
+/* ---------------------------------------------------------------------------
+ * Per-tick entry points
+ *
+ * The 0.5.5 crash is SIGSEGV 0x1f at:
+ *   FrontendIdle -> CAudioEngine::Service + 0x2c -> CAEFrontendAudioEntity::
+ *   AddAudioEvent(int 0x1f, 0.0f, 1.0f) -> fault 0x1f
+ *
+ * Two facts decided the shape of the guards below, both read out of
+ * jniLibs/arm64-v8a/libGame.so:
+ *
+ * 1. CAudioEngine::Service (0x3a8d34) starts with `mov x19, x0` /
+ *    `add x0, x0, #0xb8` and then calls AddAudioEvent with x0 = this+0xb8, so
+ *    x0 is the audio engine singleton even though the mangled name carries no
+ *    parameters. The hook must forward x0, or the pass-through case feeds the
+ *    original a `this` that is not one.
+ * 2. Every Service below is a non-static member function (verified by
+ *    disassembly: each one stores or dereferences x0 on entry), so every hook
+ *    takes the implicit `this` first and hands it straight back.
+ *
+ * The engine singleton exists; what was never built is the bank/mixer state
+ * that Initialise fills in. AddAudioEvent indexes the event tables off that
+ * state, so with audio disabled it must not run at all.
+ * ------------------------------------------------------------------------- */
+
+// CAudioEngine::Service() -> void
+// Mangled name checked with nm: _ZN12CAudioEngine7ServiceEv (0x3a8d34).
+void (*CAudioEngine__Service)(uintptr_t thiz);
+void CAudioEngine__Service_hook(uintptr_t thiz)
+{
+    static bool bLogged = false;
+    if (IsAudioDisabled())
+    {
+        LogAudioSkipOnce(&bLogged, "CAudioEngine::Service");
+        return;
+    }
+    CAudioEngine__Service(thiz);
+}
+
+// CAEFrontendAudioEntity::AddAudioEvent(int, float, float) -> void
+// Mangled name checked with nm: _ZN22CAEFrontendAudioEntity13AddAudioEventEiff
+// (0x37cb18). This is the crashing frame itself, so it is guarded even if the
+// Service hook above is the one that fails to install on some build.
+void (*CAEFrontendAudioEntity__AddAudioEvent)(uintptr_t thiz, int iEvent, float fVolume, float fSpeed);
+void CAEFrontendAudioEntity__AddAudioEvent_hook(uintptr_t thiz, int iEvent, float fVolume, float fSpeed)
+{
+    static bool bLogged = false;
+    if (IsAudioDisabled())
+    {
+        LogAudioSkipOnce(&bLogged, "CAEFrontendAudioEntity::AddAudioEvent");
+        return;
+    }
+    CAEFrontendAudioEntity__AddAudioEvent(thiz, iEvent, fVolume, fSpeed);
+}
+
+// CAudioEngine::ReportFrontendAudioEvent(int, float, float) -> void
+// Mangled name checked with nm: _ZN12CAudioEngine24ReportFrontendAudioEventEiff
+// (0x3a8efc), reached from the menu/frontend input handlers.
+void (*CAudioEngine__ReportFrontendAudioEvent)(uintptr_t thiz, int iEvent, float fA, float fB);
+void CAudioEngine__ReportFrontendAudioEvent_hook(uintptr_t thiz, int iEvent, float fA, float fB)
+{
+    static bool bLogged = false;
+    if (IsAudioDisabled())
+    {
+        LogAudioSkipOnce(&bLogged, "CAudioEngine::ReportFrontendAudioEvent");
+        return;
+    }
+    CAudioEngine__ReportFrontendAudioEvent(thiz, iEvent, fA, fB);
+}
+
+// CAEAudioHardware::Service() -> void (0x37849c). Owns the OpenAL device and
+// the channel table; both are unset when Initialise was skipped.
+void (*CAEAudioHardware__Service)(uintptr_t thiz);
+void CAEAudioHardware__Service_hook(uintptr_t thiz)
+{
+    static bool bLogged = false;
+    if (IsAudioDisabled())
+    {
+        LogAudioSkipOnce(&bLogged, "CAEAudioHardware::Service");
+        return;
+    }
+    CAEAudioHardware__Service(thiz);
+}
+
+// CAESoundManager::Service() -> void (0x390a38), the virtual-channel mixer.
+void (*CAESoundManager__Service)(uintptr_t thiz);
+void CAESoundManager__Service_hook(uintptr_t thiz)
+{
+    static bool bLogged = false;
+    if (IsAudioDisabled())
+    {
+        LogAudioSkipOnce(&bLogged, "CAESoundManager::Service");
+        return;
+    }
+    CAESoundManager__Service(thiz);
+}
+
+// CAEMP3BankLoader::Service() -> void (0x35abe0), the streaming bank loader.
+void (*CAEMP3BankLoader__Service)(uintptr_t thiz);
+void CAEMP3BankLoader__Service_hook(uintptr_t thiz)
+{
+    static bool bLogged = false;
+    if (IsAudioDisabled())
+    {
+        LogAudioSkipOnce(&bLogged, "CAEMP3BankLoader::Service");
+        return;
+    }
+    CAEMP3BankLoader__Service(thiz);
+}
+
+// CAEPedAudioEntity::Service() -> void (0x380f44), called from
+// CPed::ProcessControl for every ped, every frame.
+void (*CAEPedAudioEntity__Service)(uintptr_t thiz);
+void CAEPedAudioEntity__Service_hook(uintptr_t thiz)
+{
+    static bool bLogged = false;
+    if (IsAudioDisabled())
+    {
+        LogAudioSkipOnce(&bLogged, "CAEPedAudioEntity::Service");
+        return;
+    }
+    CAEPedAudioEntity__Service(thiz);
+}
+
+// CAEPedWeaponAudioEntity::Service() -> void (0x3858d8), also from
+// CPed::ProcessControl. The 0.5.4 crash came in through this entity, so the
+// per-frame half is guarded as well as Initialise.
+void (*CAEPedWeaponAudioEntity__Service)(uintptr_t thiz);
+void CAEPedWeaponAudioEntity__Service_hook(uintptr_t thiz)
+{
+    static bool bLogged = false;
+    if (IsAudioDisabled())
+    {
+        LogAudioSkipOnce(&bLogged, "CAEPedWeaponAudioEntity::Service");
+        return;
+    }
+    CAEPedWeaponAudioEntity__Service(thiz);
+}
+
+// CAEVehicleAudioEntity::Service() -> void (0x397150), from the vehicle
+// ProcessControl path (Automobile/Bike/Boat/Train).
+void (*CAEVehicleAudioEntity__Service)(uintptr_t thiz);
+void CAEVehicleAudioEntity__Service_hook(uintptr_t thiz)
+{
+    static bool bLogged = false;
+    if (IsAudioDisabled())
+    {
+        LogAudioSkipOnce(&bLogged, "CAEVehicleAudioEntity::Service");
+        return;
+    }
+    CAEVehicleAudioEntity__Service(thiz);
+}
+
+// Installed from InstallSpecialHooks(), i.e. at library load. It must NOT live
+// in InstallMiscHooks: that one only runs from CGame::StartGame, and the 0.5.5
+// crash happened inside FrontendIdle at the menu, before StartGame, so the
+// Service hook simply did not exist yet.
+void InstallAudioGuardHooks()
+{
+    CHook::InlineHook("_ZN12CAudioEngine10InitialiseEv", &CAudioEngine__Initialise_hook, &CAudioEngine__Initialise);
+    LogAudioGuardInstall("CAudioEngine::Initialise", (const void*)CAudioEngine__Initialise);
+
+    CHook::InlineHook("_ZN16CAEAudioHardware10InitialiseEv", &CAEAudioHardware__Initialise_hook, &CAEAudioHardware__Initialise);
+    LogAudioGuardInstall("CAEAudioHardware::Initialise", (const void*)CAEAudioHardware__Initialise);
+
+    CHook::InlineHook("_ZN16CAEMP3BankLoader13LoadSoundBankEts", &CAEMP3BankLoader__LoadSoundBank_hook, &CAEMP3BankLoader__LoadSoundBank);
+    LogAudioGuardInstall("CAEMP3BankLoader::LoadSoundBank", (const void*)CAEMP3BankLoader__LoadSoundBank);
+
+    CHook::InlineHook("_ZN23CAEPedWeaponAudioEntity10InitialiseEP7CEntity",
+                      &CAEPedWeaponAudioEntity__Initialise_hook,
+                      &CAEPedWeaponAudioEntity__Initialise);
+    LogAudioGuardInstall("CAEPedWeaponAudioEntity::Initialise", (const void*)CAEPedWeaponAudioEntity__Initialise);
+
+    CHook::InlineHook("_ZN12CAudioEngine7ServiceEv", &CAudioEngine__Service_hook, &CAudioEngine__Service);
+    LogAudioGuardInstall("Service", (const void*)CAudioEngine__Service);
+
+    CHook::InlineHook("_ZN22CAEFrontendAudioEntity13AddAudioEventEiff",
+                      &CAEFrontendAudioEntity__AddAudioEvent_hook,
+                      &CAEFrontendAudioEntity__AddAudioEvent);
+    LogAudioGuardInstall("CAEFrontendAudioEntity::AddAudioEvent", (const void*)CAEFrontendAudioEntity__AddAudioEvent);
+
+    CHook::InlineHook("_ZN12CAudioEngine24ReportFrontendAudioEventEiff",
+                      &CAudioEngine__ReportFrontendAudioEvent_hook,
+                      &CAudioEngine__ReportFrontendAudioEvent);
+    LogAudioGuardInstall("CAudioEngine::ReportFrontendAudioEvent", (const void*)CAudioEngine__ReportFrontendAudioEvent);
+
+    CHook::InlineHook("_ZN16CAEAudioHardware7ServiceEv", &CAEAudioHardware__Service_hook, &CAEAudioHardware__Service);
+    LogAudioGuardInstall("CAEAudioHardware::Service", (const void*)CAEAudioHardware__Service);
+
+    CHook::InlineHook("_ZN15CAESoundManager7ServiceEv", &CAESoundManager__Service_hook, &CAESoundManager__Service);
+    LogAudioGuardInstall("CAESoundManager::Service", (const void*)CAESoundManager__Service);
+
+    CHook::InlineHook("_ZN16CAEMP3BankLoader7ServiceEv", &CAEMP3BankLoader__Service_hook, &CAEMP3BankLoader__Service);
+    LogAudioGuardInstall("CAEMP3BankLoader::Service", (const void*)CAEMP3BankLoader__Service);
+
+    CHook::InlineHook("_ZN17CAEPedAudioEntity7ServiceEv", &CAEPedAudioEntity__Service_hook, &CAEPedAudioEntity__Service);
+    LogAudioGuardInstall("CAEPedAudioEntity::Service", (const void*)CAEPedAudioEntity__Service);
+
+    CHook::InlineHook("_ZN23CAEPedWeaponAudioEntity7ServiceEv",
+                      &CAEPedWeaponAudioEntity__Service_hook,
+                      &CAEPedWeaponAudioEntity__Service);
+    LogAudioGuardInstall("CAEPedWeaponAudioEntity::Service", (const void*)CAEPedWeaponAudioEntity__Service);
+
+    CHook::InlineHook("_ZN21CAEVehicleAudioEntity7ServiceEv",
+                      &CAEVehicleAudioEntity__Service_hook,
+                      &CAEVehicleAudioEntity__Service);
+    LogAudioGuardInstall("CAEVehicleAudioEntity::Service", (const void*)CAEVehicleAudioEntity__Service);
 }
 
 /* ===============================================================================
@@ -2321,11 +2538,10 @@ void InstallSpecialHooks()
     CHook::InlineHook("_ZN18CVisibilityPlugins12RenderEntityEPvf", &CVisibilityPlugins_RenderEntity_hook, &CVisibilityPlugins_RenderEntity_orig);
     CHook::InstallPLT(g_libGTASA+0x846B00, &CPlaceable_InitMatrixArray_hook, &CPlaceable_InitMatrixArray);
 
-    // Audio guard, see the block above. Mangled names verified with nm.
-    CHook::InlineHook("_ZN12CAudioEngine10InitialiseEv", &CAudioEngine__Initialise_hook, &CAudioEngine__Initialise);
-    CHook::InlineHook("_ZN16CAEAudioHardware10InitialiseEv", &CAEAudioHardware__Initialise_hook, &CAEAudioHardware__Initialise);
-    CHook::InlineHook("_ZN16CAEMP3BankLoader13LoadSoundBankEts", &CAEMP3BankLoader__LoadSoundBank_hook, &CAEMP3BankLoader__LoadSoundBank);
-    CHook::InlineHook("_ZN23CAEPedWeaponAudioEntity10InitialiseEP7CEntity", &CAEPedWeaponAudioEntity__Initialise_hook, &CAEPedWeaponAudioEntity__Initialise);
+    // Audio guard, see the block above. Mangled names verified with nm. Installed
+    // here, at load, because FrontendIdle services the audio engine long before
+    // CGame::StartGame -> InstallHooks -> InstallMiscHooks ever runs.
+    InstallAudioGuardHooks();
 
 }
 RwFrame * (*CClumpModelInfo__GetFrameFromId)(RpClump * a1, int32 a2);
@@ -2362,16 +2578,6 @@ RwFrame * CClumpModelInfo__GetFrameFromId_hook(RpClump * a1, int32 a2)
     return CClumpModelInfo__GetFrameFromId(a1, a2);
 }
 
-uintptr (*CAudioEngine__Service)(uintptr_t a1);
-uintptr CAudioEngine__Service_hook(uintptr_t a1)
-{
-
-    if(!a1) return 0;
-    // Initialise was skipped, so the engine holds no bank/mixer state: servicing it
-    // would walk the same null pointers the guard exists to avoid.
-    if(IsAudioDisabled()) return 0;
-    return CAudioEngine__Service(a1);
-}
 uintptr (*CAEVehicleAudioEntity__GetAccelAndBrake)(uintptr * a1, uintptr  *  a2);
 uintptr CAEVehicleAudioEntity__GetAccelAndBrake_hook(uintptr  *  a1, uintptr *  a2)
 {
@@ -2415,7 +2621,9 @@ void InstallMiscHooks()
     CHook::InlineHook("_ZN22TextureDatabaseRuntime8GetEntryEPKcRb", &CTextureDatabaseRuntime__GetEntry_hook, &CTextureDatabaseRuntime__GetEntry);
     CHook::InlineHook("_ZN19CUpsideDownCarCheck15IsCarUpsideDownEPK8CVehicle", &CUpsideDownCarCheck__IsCarUpsideDown_hook, &CUpsideDownCarCheck__IsCarUpsideDown);
 
-    CHook::InlineHook("_ZN12CAudioEngine7ServiceEv", &CAudioEngine__Service_hook, &CAudioEngine__Service);
+    // CAudioEngine::Service used to be installed here. It now lives in
+    // InstallAudioGuardHooks(), which runs at load; a second registration of the
+    // same symbol would silently no-op and hide a real failure.
 
     CHook::InlineHook("_ZN21CAEVehicleAudioEntity16GetAccelAndBrakeER14cVehicleParams", &CAEVehicleAudioEntity__GetAccelAndBrake_hook, &CAEVehicleAudioEntity__GetAccelAndBrake);
 

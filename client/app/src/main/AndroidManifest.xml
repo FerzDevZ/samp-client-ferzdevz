@@ -26,13 +26,9 @@
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:targetApi="30" />
 
-    <!-- Microphone button in the launcher and voice chat in game. -->
+    <!-- Voice chat (BASS record, cpp/samp/voice/Record.cpp). Requested at runtime only when the
+         player turns voice on in Settings, never during app start. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
-
-    <!-- Menu music: PlaylistHandler queries MediaStore.Audio and asks for READ_MEDIA_AUDIO on
-         API 33+. Declared as a plain permission; the old <uses-permission-sdk-23> element does
-         not match a permission introduced in API 33. -->
-    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
 
     <!-- androidx.core declares this for registerReceiver(..., RECEIVER_NOT_EXPORTED); repeated
          here so the level is signature even if the library's copy ever changes. A normal-level
