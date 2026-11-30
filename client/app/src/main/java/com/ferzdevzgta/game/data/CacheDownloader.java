@@ -19,14 +19,33 @@ import java.util.concurrent.ThreadLocalRandom;
  * Properties that matter and are tested in {@code tests/jvm}:
  *   - a file already on disk with the right size and hash is never downloaded;
  *   - an interrupted transfer resumes with a Range request instead of restarting;
+ *   - a server that ignores Range (200 to a Range request) restarts from byte 0;
+ *   - a .part file that already holds every byte is renamed, not re-fetched;
  *   - a file whose hash is wrong after download is deleted and retried, never kept;
- *   - retries back off exponentially and give up after {@link #MAX_ATTEMPTS}.
+ *   - retries back off exponentially, cap out, and give up after {@link #MAX_ATTEMPTS};
+ *   - the read timeout is longer for large files, because a 270 MB transfer over a
+ *     phone link can easily stall longer than a 30 s fixed timeout.
  *
  * No Android imports: the same code runs under a plain JVM test.
  */
 public final class CacheDownloader {
 
-    public static final int MAX_ATTEMPTS = 3;
+    /** Five tries now: a 270 MB body over a slow link needs more than three. */
+    public static final int MAX_ATTEMPTS = 5;
+
+    /** At or above this size the transfer gets the long read timeout. */
+    public static final long LARGE_FILE_BYTES = 32L * 1024 * 1024;
+
+    public static final int READ_TIMEOUT_MILLIS = 60_000;
+    public static final int READ_TIMEOUT_MILLIS_LARGE = 120_000;
+    public static final int CONNECT_TIMEOUT_MILLIS = 15_000;
+
+    /** Exponential backoff stops growing here; jitter is added on top. */
+    public static final long BACKOFF_CAP_MILLIS = 8_000;
+    public static final long BACKOFF_JITTER_MILLIS = 250;
+
+    /** Overall progress is reported at least once per this many bytes. */
+    private static final long OVERALL_STEP_BYTES = 1024 * 1024;
 
     public interface Progress {
         void onFileStart(String path, int index, int count);
@@ -34,6 +53,14 @@ public final class CacheDownloader {
         void onFileProgress(String path, long done, long size);
 
         void onFileDone(String path, boolean downloaded);
+
+        /**
+         * Package-wide progress, so the UI can show a percentage for all files
+         * instead of only the current one. Default no-op keeps older callers
+         * compiling; new callers should override it.
+         */
+        default void onOverall(long doneBytes, long totalBytes) {
+        }
 
         void onStatus(String message);
     }
@@ -75,6 +102,7 @@ public final class CacheDownloader {
     public Result sync(Progress progress) throws InterruptedException {
         Result result = new Result();
         List<CacheManifest.Entry> entries = manifest.entries();
+        Overall overall = new Overall(progress, manifest.totalBytes());
         for (int idx = 0; idx < entries.size(); idx++) {
             CacheManifest.Entry e = entries.get(idx);
             if (Thread.interrupted()) {
@@ -84,15 +112,19 @@ public final class CacheDownloader {
             if (isValid(target, e)) {
                 result.skipped++;
                 progress.onFileDone(e.path, false);
+                overall.fileSkipped(e.size);
                 continue;
             }
             progress.onFileStart(e.path, idx + 1, entries.size());
+            overall.fileStart();
             try {
-                long moved = fetchWithRetries(e, target, progress);
+                long moved = fetchWithRetries(e, target, progress, overall);
                 result.downloaded++;
                 result.bytes += moved;
                 progress.onFileDone(e.path, true);
+                overall.fileFinished(e.size);
             } catch (IOException ex) {
+                overall.fileFailed();
                 result.failures.add(e.path + ": " + ex.getMessage());
                 progress.onStatus("gagal: " + e.path + ", " + ex.getMessage());
             }
@@ -100,16 +132,74 @@ public final class CacheDownloader {
         return result;
     }
 
+    /**
+     * Turns per-file byte counts into one package-wide number. A file that is
+     * already valid counts immediately; the file being written contributes its
+     * current on-disk position, including a resumed prefix.
+     */
+    private static final class Overall {
+        private final Progress progress;
+        private final long total;
+        private long completed;
+        private long current;
+        private long emitted = -1;
+
+        Overall(Progress progress, long total) {
+            this.progress = progress;
+            this.total = total;
+        }
+
+        void fileStart() {
+            current = 0;
+        }
+
+        void filePosition(long done) {
+            current = done;
+            long doneTotal = completed + current;
+            if (emitted < 0 || doneTotal - emitted >= OVERALL_STEP_BYTES) {
+                emit();
+            }
+        }
+
+        void fileSkipped(long size) {
+            completed += size;
+            emit();
+        }
+
+        void fileFinished(long size) {
+            completed += size;
+            current = 0;
+            emit();
+        }
+
+        void fileFailed() {
+            // A failed file contributes nothing to the package total, so drop
+            // back to the completed bytes instead of leaving a stale high mark.
+            current = 0;
+            emitted = completed;
+            progress.onOverall(completed, total);
+        }
+
+        private void emit() {
+            long doneTotal = completed + current;
+            if (doneTotal == emitted) {
+                return;
+            }
+            emitted = doneTotal;
+            progress.onOverall(doneTotal, total);
+        }
+    }
+
     static boolean isValid(File f, CacheManifest.Entry e) {
         return f.isFile() && f.length() == e.size && e.sha256.equals(CacheManifest.sha256(f));
     }
 
-    private long fetchWithRetries(CacheManifest.Entry e, File target, Progress progress)
+    private long fetchWithRetries(CacheManifest.Entry e, File target, Progress progress, Overall overall)
             throws IOException, InterruptedException {
         IOException last = null;
         for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
             try {
-                long moved = fetchOnce(e, target, progress);
+                long moved = fetchOnce(e, target, progress, overall);
                 if (!e.sha256.equals(CacheManifest.sha256(target))) {
                     // A corrupted transfer must never reach the engine.
                     delete(target);
@@ -129,13 +219,24 @@ public final class CacheDownloader {
         throw new IOException(last == null ? "unknown failure" : last.getMessage(), last);
     }
 
-    /** 500, 1000, 2000… plus up to 250 ms of jitter so retries do not sync up. */
+    /**
+     * 500, 1000, 2000, 4000… plus up to 250 ms of jitter so retries do not sync
+     * up, capped at {@link #BACKOFF_CAP_MILLIS} so a wedged link does not turn
+     * into a multi-minute wait.
+     */
     static long backoffMillis(int attempt) {
-        long base = 500L << (attempt - 1);
-        return base + ThreadLocalRandom.current().nextLong(250);
+        int shift = Math.min(Math.max(attempt - 1, 0), 20);
+        long base = Math.min(500L << shift, BACKOFF_CAP_MILLIS);
+        return base + ThreadLocalRandom.current().nextLong(BACKOFF_JITTER_MILLIS);
     }
 
-    private long fetchOnce(CacheManifest.Entry e, File target, Progress progress) throws IOException {
+    /** A large body over a slow phone link needs more than the 60 s small-file budget. */
+    public static int readTimeoutMillis(long size) {
+        return size >= LARGE_FILE_BYTES ? READ_TIMEOUT_MILLIS_LARGE : READ_TIMEOUT_MILLIS;
+    }
+
+    private long fetchOnce(CacheManifest.Entry e, File target, Progress progress, Overall overall)
+            throws IOException {
         File parent = target.getParentFile();
         if (parent != null && !parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
             throw new IOException("cannot create " + parent);
@@ -146,11 +247,20 @@ public final class CacheDownloader {
             delete(part);
             have = 0;
         }
+        if (part.isFile() && have == e.size) {
+            // Every byte already arrived on an earlier run: finish locally.
+            if (!part.renameTo(target)) {
+                throw new IOException("cannot move into place: " + target);
+            }
+            progress.onFileProgress(e.path, e.size, e.size);
+            overall.filePosition(e.size);
+            return 0;
+        }
 
         URL url = new URL(baseUrl + "/" + encodePath(e.path));
         HttpURLConnection c = (HttpURLConnection) url.openConnection();
-        c.setConnectTimeout(15000);
-        c.setReadTimeout(30000);
+        c.setConnectTimeout(CONNECT_TIMEOUT_MILLIS);
+        c.setReadTimeout(readTimeoutMillis(e.size));
         c.setRequestProperty("Accept-Encoding", "identity");
         if (have > 0) {
             c.setRequestProperty("Range", "bytes=" + have + "-");
@@ -165,9 +275,12 @@ public final class CacheDownloader {
             if (resuming && have > 0 && have < e.size) {
                 // keep what is on disk and append
             } else {
+                // 200 to a Range request means the server ignored it: the body
+                // starts at byte 0, so the .part must be truncated, not appended.
                 have = 0;
             }
             long done = have;
+            overall.filePosition(done);
             try (InputStream in = c.getInputStream();
                  FileOutputStream out = new FileOutputStream(part, have > 0)) {
                 byte[] buf = new byte[64 * 1024];
@@ -180,6 +293,7 @@ public final class CacheDownloader {
                     if (done - lastTick >= 512 * 1024) {
                         lastTick = done;
                         progress.onFileProgress(e.path, done, e.size);
+                        overall.filePosition(done);
                     }
                 }
                 out.flush();

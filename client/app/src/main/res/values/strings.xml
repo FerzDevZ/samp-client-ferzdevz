@@ -67,6 +67,24 @@
     <string name="data_error_endpoint_hint">Add this to GTA/SAMP/settings.ini:\n[download]\nurl = https://your-server/</string>
     <string name="data_no_log">GTA/logcat.txt does not exist yet</string>
 
+    <!-- Progress and failure. The screen has to explain itself in one screenshot. -->
+    <string name="data_progress_overall">%1$d%% · %2$s / %3$s · %4$s</string>
+    <string name="data_progress_overall_nospeed">%1$d%% · %2$s / %3$s</string>
+    <string name="data_progress_files">%1$d%% · file %2$d / %3$d</string>
+    <string name="data_progress_current">Downloading: %1$s</string>
+    <string name="data_progress_bar">Download progress: %1$d%%</string>
+    <string name="data_error_title">Download did not finish</string>
+    <string name="data_error_manifest">The file list could not be read</string>
+    <string name="data_error_hint">Files already downloaded stay on disk, so Try again continues from where it stopped.</string>
+    <string name="data_error_more">… and %1$d more</string>
+    <string name="data_error_reason_missing">not on disk after the download</string>
+    <string name="data_error_reason_hash">content check failed (SHA-256)</string>
+    <string name="data_action_retry">Try again</string>
+    <plurals name="data_error_count">
+        <item quantity="one">%1$d file failed</item>
+        <item quantity="other">%1$d files failed</item>
+    </plurals>
+
     <string name="settings_title">Display &amp; language</string>
     <string name="settings_intro">The values below are written to GTA/SAMP/settings.ini. Touch buttons inside the game are set from the client\'s own HUD editor.</string>
     <string name="settings_section_language">Language</string>

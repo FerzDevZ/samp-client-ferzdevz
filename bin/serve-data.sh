@@ -295,4 +295,4 @@ if [ "$CHECK_ONLY" = "1" ]; then
 fi
 
 printf '\nCtrl+C to stop\n'
-exec python3 -m http.server --directory "$DIR" --bind "$BIND" "$PORT"
+exec python3 "$ROOT/bin/serve_http.py" --directory "$DIR" --bind "$BIND" --port "$PORT"

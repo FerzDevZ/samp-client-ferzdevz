@@ -20,6 +20,8 @@ final class Fixture {
         final AtomicInteger requests = new AtomicInteger();
         final AtomicInteger ranged = new AtomicInteger();
         volatile boolean corrupt = false;
+        /** When true, answer 200 with the whole body even though a Range was sent. */
+        volatile boolean ignoreRange = false;
 
         Server(File root) throws IOException {
             this.root = root;
@@ -47,7 +49,7 @@ final class Fixture {
             }
             String range = ex.getRequestHeaders().getFirst("Range");
             long from = 0;
-            if (range != null && range.startsWith("bytes=")) {
+            if (range != null && range.startsWith("bytes=") && !ignoreRange) {
                 ranged.incrementAndGet();
                 from = Long.parseLong(range.substring(6, range.indexOf('-')));
             }

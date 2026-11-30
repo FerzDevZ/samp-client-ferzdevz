@@ -2,6 +2,38 @@
 
 Versi Inggris: [CHANGELOG.md](CHANGELOG.md).
 
+## 0.5.3
+
+Unduhan besar akhirnya selesai. Server bisa melanjutkan, dan layar menjelaskan apa yang terjadi.
+
+### Server
+
+- `bin/serve_http.py` menggantikan `python3 -m http.server` di `bin/serve-data.sh`. Ia menjawab
+  `Range` dengan `206` + `Content-Range` (`bytes=a-b`, `bytes=a-`, `bytes=-n`), range yang tidak
+  valid dengan `416`, dan mengalirkan data per 256 KiB dengan keep-alive. Transfer yang dibatalkan
+  hanya menulis satu baris log, bukan traceback. Tanpa ini, setiap percobaan ulang file 177 MB
+  dimulai dari byte nol: `SimpleHTTPRequestHandler` mengabaikan `Range` dan selalu mengirim
+  seluruh file.
+
+### Pengunduh
+
+- Timeout baca menyesuaikan ukuran file: 60 detik di bawah 32 MiB, 120 detik di atasnya, karena
+  arsip besar itulah yang tersendat di jaringan HP.
+- Lima percobaan, bukan tiga, dengan backoff dibatasi 8 detik supaya jaringan lambat tetap
+  mendapat percobaan berikutnya tanpa menunggu lama.
+- `Progress.onOverall(done, total)` melaporkan byte seluruh paket minimal tiap 1 MiB; awalan hasil
+  resume langsung dihitung dan file yang gagal dikembalikan ke byte yang benar-benar tersimpan.
+- `.part` yang sudah seukuran penuh langsung dipindahkan ke nama akhir tanpa menyentuh jaringan.
+
+### Layar Data
+
+- Satu baris kebenaran: `42% · 283,4 MB / 673,0 MB · 2,4 MB/s`, nama file yang sedang diunduh di
+  bawah bar, dan `File x dari y` pada kalimat status.
+- Kartu kegagalan yang menyebut filenya: `N file gagal`, lima baris `path: alasan` pertama,
+  `… dan N lainnya`, serta `Coba lagi` yang melanjutkan dari file `.part` yang sudah ada.
+- Setiap proses menambahkan ringkasan ke `GTA/logcat/data-sync.log`; `Bagikan log` sekarang
+  melampirkan `logcat.txt` dan `data-sync.log`.
+
 ## 0.5.2
 
 Klien sekarang bisa mengunduh datanya sendiri, dan paket lite lebih kecil dari data game asli.

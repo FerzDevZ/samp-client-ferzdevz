@@ -2,6 +2,37 @@
 
 Indonesian version: [CHANGELOG.id.md](CHANGELOG.id.md).
 
+## 0.5.3
+
+Large downloads finish. The server can resume, and the screen says what it is doing.
+
+### Server
+
+- `bin/serve_http.py` replaces `python3 -m http.server` in `bin/serve-data.sh`. It answers
+  `Range` with `206` and `Content-Range` (`bytes=a-b`, `bytes=a-`, `bytes=-n`), unsupported
+  ranges with `416`, and streams in 256 KiB chunks with keep-alive. A cancelled transfer logs
+  one line instead of a traceback. Without this, every retry of a 177 MB file restarted at
+  byte zero: `SimpleHTTPRequestHandler` ignores `Range` and always sends the whole file.
+
+### Downloader
+
+- Read timeout adapts to the file: 60 s below 32 MiB, 120 s above, because the large archives
+  are the ones that stall on a phone network.
+- Five attempts instead of three, backoff capped at 8 s so a slow link still gets a retry soon
+  after the previous one.
+- `Progress.onOverall(done, total)` reports package-wide bytes at least once per MiB; a resumed
+  prefix counts immediately and a failed file rolls back to the bytes actually kept.
+- A `.part` already at full size is renamed into place without touching the network.
+
+### Data screen
+
+- One line of truth: `42% · 283.4 MB / 673.0 MB · 2.4 MB/s`, the file being transferred under
+  the bar, and `File x of y` in the status sentence.
+- A failure card that names the files: `N file gagal`, the first five `path: reason` rows,
+  `… and N more`, and `Coba lagi` which resumes from the `.part` files already on disk.
+- Each run appends a summary to `GTA/logcat/data-sync.log`; `Bagikan log` now attaches both
+  `logcat.txt` and `data-sync.log`.
+
 ## 0.5.2
 
 The client can now fetch its own data, and the lite pack is smaller than the game's.

@@ -66,6 +66,24 @@
     <string name="data_error_endpoint_hint">Tambahkan ke GTA/SAMP/settings.ini:\n[download]\nurl = https://server-anda/</string>
     <string name="data_no_log">Belum ada GTA/logcat.txt</string>
 
+    <!-- Progres dan galat. Layar harus bisa menjelaskan dirinya dalam satu tangkapan layar. -->
+    <string name="data_progress_overall">%1$d%% · %2$s / %3$s · %4$s</string>
+    <string name="data_progress_overall_nospeed">%1$d%% · %2$s / %3$s</string>
+    <string name="data_progress_files">%1$d%% · file %2$d / %3$d</string>
+    <string name="data_progress_current">Mengunduh: %1$s</string>
+    <string name="data_progress_bar">Progres unduhan: %1$d%%</string>
+    <string name="data_error_title">Unduhan belum selesai</string>
+    <string name="data_error_manifest">Daftar file tidak bisa dibaca</string>
+    <string name="data_error_hint">File yang sudah terunduh tetap disimpan, jadi Coba lagi melanjutkan dari titik terakhir.</string>
+    <string name="data_error_more">… dan %1$d lainnya</string>
+    <string name="data_error_reason_missing">tidak ada di perangkat setelah unduhan</string>
+    <string name="data_error_reason_hash">pemeriksaan isi gagal (SHA-256)</string>
+    <string name="data_action_retry">Coba lagi</string>
+    <plurals name="data_error_count">
+        <item quantity="one">%1$d file gagal</item>
+        <item quantity="other">%1$d file gagal</item>
+    </plurals>
+
     <string name="settings_title">Tampilan dan bahasa</string>
     <string name="settings_intro">Nilai di bawah ditulis ke GTA/SAMP/settings.ini. Tombol sentuh di dalam game diatur dari editor HUD bawaan klien.</string>
     <string name="settings_section_language">Bahasa</string>
