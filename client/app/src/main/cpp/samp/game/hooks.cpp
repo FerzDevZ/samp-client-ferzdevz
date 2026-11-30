@@ -1987,6 +1987,30 @@ bool CGame__InitialiseRenderWare_hook() {
 }
 void InstallUrezHooks()
 {
+    // The stock literals already ask for PVR (0x24E4C4 = "texdb/%s/%s.pvr.tmb",
+    // 0x246D17 = "texdb/%s/%s.pvr"). Rewriting them to dxt only makes sense on a
+    // tree that carries dxt instead of pvr: with our data (player/menu in PVR) the
+    // rewrite is what turned a file we have into one we do not, and CGame asked
+    // for player.dxt.* while texdb/player/player.pvr.dat sat on disk.
+    // Decide from the tree, not from the device we happened to test on.
+    const char* storage = (g_pszStorage && g_pszStorage[0]) ? g_pszStorage : "/storage/emulated/0/GTA/";
+    const size_t storageLen = strlen(storage);
+    const char* separator = (storageLen > 0 && storage[storageLen - 1] == '/') ? "" : "/";
+
+    char pvr[512];
+    char dxt[512];
+    const int pvrWritten = snprintf(pvr, sizeof(pvr), "%s%stexdb/player/player.pvr.dat", storage, separator);
+    const int dxtWritten = snprintf(dxt, sizeof(dxt), "%s%stexdb/player/player.dxt.dat", storage, separator);
+
+    const bool havePvr = pvrWritten > 0 && (size_t)pvrWritten < sizeof(pvr) && access(pvr, F_OK) == 0;
+    const bool haveDxt = dxtWritten > 0 && (size_t)dxtWritten < sizeof(dxt) && access(dxt, F_OK) == 0;
+
+    if (havePvr || !haveDxt)
+    {
+        Log("Urez: keeping the stock pvr literals (player pvr=%d dxt=%d)", (int)havePvr, (int)haveDxt);
+        return;
+    }
+
     CHook::UnFuck(g_libGTASA + 0x24E4C4);
     *(char*)(g_libGTASA + 0x24E4C4 + 12) = 'd';
     *(char*)(g_libGTASA + 0x24E4C4 + 13) = 'x';
@@ -1996,6 +2020,7 @@ void InstallUrezHooks()
     *(char*)(g_libGTASA + 0x246D17 + 12) = 'd';
     *(char*)(g_libGTASA + 0x246D17+ 13) = 'x';
     *(char*)(g_libGTASA + 0x246D17 + 14) = 't';
+    Log("Urez: player.dxt.dat present and no pvr, rewritten the literals to dxt");
 }
 /* ===============================================================================
  * Audio guard
@@ -2085,11 +2110,192 @@ void CAEPedWeaponAudioEntity__Initialise_hook(uintptr_t thiz, uintptr_t pEntity)
     CAEPedWeaponAudioEntity__Initialise(thiz, pEntity);
 }
 
+/* ===============================================================================
+ * Texture database guard
+ *
+ * CGame__InitialiseRenderWare_hook calls the original Rockstar
+ * CGame::InitialiseRenderWare first, and that function loads the seven texture
+ * databases by itself (samp, mobile, txd, gta3, gta_int, cutscene, player,
+ * menu). The probe in game.cpp (IsTextureDatabasePresent /
+ * LoadTextureDatabaseIfPresent) never runs on this path: the reimplemented
+ * CGame::InitialiseRenderWare is not the one the engine calls.
+ *
+ * On a tree that carries only the .txt listings of a database, Load opens a file
+ * that is not there and still reaches SortEntries() with an entry array that was
+ * never filled: SIGSEGV at fault address 0xee6 inside
+ * TextureDatabaseRuntime::SortEntries(bool), "loading screen, then back to the
+ * launcher". InstallUrezHooks rewrites the fmt string to dxt as well, so the
+ * request can name an encoding the tree does not carry even when a sibling one
+ * exists (player.dxt.tmb asked for, player.pvr.tmb on disk).
+ *
+ * The guard therefore sits on TextureDatabaseRuntime::Load, the one place every
+ * database is opened from:
+ *   the file this format opens is on disk -> call through unchanged;
+ *   only another encoding is on disk      -> call through with the format that
+ *                                            opens that file;
+ *   nothing on disk                       -> log and return nullptr, so
+ *                                            SortEntries never runs.
+ *
+ * Skipping is a visible degradation: the textures of that database are absent,
+ * the client keeps running. Root is g_pszStorage, the same one game.cpp uses.
+ * One stack buffer per call, no allocation.
+ * ============================================================================= */
+typedef void* (*TextureDbLoadFn)(const char* name, bool fullyLoad, int fmt);
+static TextureDbLoadFn TextureDatabaseRuntime__Load_original = nullptr;
+
+#define TEXDB_STORAGE_FALLBACK "/storage/emulated/0/GTA/"
+
+struct TextureDbEncoding
+{
+    const char* ext;   // file name suffix the engine derives from the database name
+    int fmt;           // TextureDatabaseFormat, Textures/TextureDatabase.h
+};
+
+// Encodings a data tree can carry, in the order they are worth trying when the
+// requested one is not on disk. fmt values are the header enum, not free-form
+// numbers.
+static const TextureDbEncoding kTextureDbEncodings[] = {
+        { ".pvr.tmb", TextureDatabaseFormat::DF_PVR },
+        { ".etc.tmb", TextureDatabaseFormat::DF_ETC },
+        { ".dxt.tmb", TextureDatabaseFormat::DF_DXT },
+        { ".unc.tmb", TextureDatabaseFormat::DF_UNC },
+};
+
+// The extension THIS build opens for a format. With InstallUrezHooks no longer
+// rewriting the two stock literals on a tree that carries pvr (see above), the
+// mapping is the identity the header implies: DF_PVR opens .pvr, DF_ETC opens
+// .etc, and the default format takes whatever the device picks, which on the
+// ETC-only hardware in the reports is etc. Anything else falls back to the
+// encoding the fallback table below finds on disk.
+static const char* TextureDbResolvedExtension(int fmt)
+{
+    switch (fmt)
+    {
+        case TextureDatabaseFormat::DF_UNC: return ".unc.tmb";
+        case TextureDatabaseFormat::DF_DXT: return ".dxt.tmb";
+        case TextureDatabaseFormat::DF_360: return ".360.tmb";
+        case TextureDatabaseFormat::DF_PS3: return ".ps3.tmb";
+        case TextureDatabaseFormat::DF_ETC: return ".etc.tmb";
+        case TextureDatabaseFormat::DF_PVR: return ".pvr.tmb";
+        default: break; // DF_Default (0x6) / DF_ALL (0x7): device-chosen, etc on this hardware
+    }
+    return ".etc.tmb";
+}
+
+// The format that opens this extension on this build, or -1 when the tree holds a
+// file no TextureDatabaseFormat reaches. A .pvr.tmb lands here: the pvr literal
+// was rewritten, so DF_PVR opens .dxt.tmb and cannot read that file.
+static int TextureDbFormatForExtension(const char* extension)
+{
+    static const int kFormats[] = {
+            TextureDatabaseFormat::DF_UNC, TextureDatabaseFormat::DF_DXT,
+            TextureDatabaseFormat::DF_ETC, TextureDatabaseFormat::DF_PVR,
+    };
+
+    for (size_t i = 0; i < ARRAY_SIZE(kFormats); ++i)
+    {
+        if (strcmp(TextureDbResolvedExtension(kFormats[i]), extension) == 0)
+            return kFormats[i];
+    }
+    return -1;
+}
+
+static bool TextureDbFileExists(const char* name, const char* extension)
+{
+    const char* storage = g_pszStorage;
+    if (!storage || !storage[0])
+        storage = TEXDB_STORAGE_FALLBACK; // hook can run before the ini is read
+
+    const size_t storageLen = strlen(storage);
+    const char* separator = (storageLen > 0 && storage[storageLen - 1] == '/') ? "" : "/";
+
+    char path[512];
+    const int written = snprintf(path, sizeof(path), "%s%stexdb/%s/%s%s",
+                                 storage, separator, name, name, extension);
+    // A truncated path is not the file the engine would open: treat it as absent.
+    if (written <= 0 || (size_t)written >= sizeof(path))
+        return false;
+
+    return access(path, F_OK) == 0;
+}
+
+// TextureDatabaseRuntime* Load(const char* withName, bool fullyLoad,
+//                              TextureDatabaseFormat forcedFormat)
+// Mangled name regenerated from a stub: _ZN22TextureDatabaseRuntime4LoadEPKcb21TextureDatabaseFormat
+void* TextureDatabaseRuntime__Load_hook(const char* name, bool fullyLoad, int fmt)
+{
+    if (!TextureDatabaseRuntime__Load_original)
+        return nullptr; // hook not installed: never call through a null pointer
+
+    if (!name || !name[0])
+    {
+        Log("TextureDB %s missing, skipped (%d)", "<empty name>", fmt);
+        return nullptr;
+    }
+
+    // 1. The file this format opens is on disk: behave exactly as before.
+    if (TextureDbFileExists(name, TextureDbResolvedExtension(fmt)))
+        return TextureDatabaseRuntime__Load_original(name, fullyLoad, fmt);
+
+    // 2. Another encoding of the same database is on disk: ask for the format
+    //    that opens that file, so the engine reads a file that exists.
+    for (size_t i = 0; i < ARRAY_SIZE(kTextureDbEncodings); ++i)
+    {
+        const char* extension = kTextureDbEncodings[i].ext;
+        if (!TextureDbFileExists(name, extension))
+            continue;
+
+        const int alternateFormat = TextureDbFormatForExtension(extension);
+        if (alternateFormat < 0 || alternateFormat == fmt)
+        {
+            // The file is there but nothing in this build opens it (pvr after the
+            // urez rewrite), or it is the one that just failed above.
+            Log("TextureDB %s: tree has %s, this build opens %s, skipped",
+                name, extension, TextureDbResolvedExtension(fmt));
+            return nullptr;
+        }
+
+        Log("TextureDB %s: fmt %d unavailable, using fmt %d (%s)",
+            name, fmt, alternateFormat, extension);
+        return TextureDatabaseRuntime__Load_original(name, fullyLoad, alternateFormat);
+    }
+
+    // 3. Only the bare <name>.tmb index is there. This build resolves every format
+    //    to a per-encoding file, so the index without its encoding file is the
+    //    same incomplete tree.
+    if (TextureDbFileExists(name, ".tmb"))
+    {
+        Log("TextureDB %s: only the bare index is present, this build opens %s, skipped",
+            name, TextureDbResolvedExtension(fmt));
+        return nullptr;
+    }
+
+    // 4. Nothing on disk. Calling through opens a failed file and SortEntries()
+    //    walks the never-filled entry array (SIGSEGV 0xee6). Skip the database.
+    Log("TextureDB %s missing, skipped (%d)", name, fmt);
+    return nullptr;
+}
+
+void InstallTextureDatabaseHooks()
+{
+    CHook::InlineHook("_ZN22TextureDatabaseRuntime4LoadEPKcb21TextureDatabaseFormat",
+                      &TextureDatabaseRuntime__Load_hook,
+                      &TextureDatabaseRuntime__Load_original);
+
+    // shadowhook fills *orig only when the symbol resolved; a missing symbol
+    // would leave the crash in place, so say so instead of assuming success.
+    Log("TextureDB guard: Load hook %s",
+        TextureDatabaseRuntime__Load_original ? "installed" : "FAILED (symbol not found)");
+}
+
 void InstallSpecialHooks()
 {
     InjectHooks();
 
    InstallUrezHooks();
+
+    // After the urez rewrite, so the encoding names probed here are the final ones.
+    InstallTextureDatabaseHooks();
 
     CHook::InlineHook("_ZN5CGame20InitialiseRenderWareEv", &CGame__InitialiseRenderWare_hook, &CGame__InitialiseRenderWare);
     CHook::InstallPLT(g_libGTASA + 0x83DE90, &StartGameScreen__OnNewGameCheck_hook, &StartGameScreen__OnNewGameCheck);

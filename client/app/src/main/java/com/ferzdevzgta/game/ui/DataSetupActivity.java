@@ -111,12 +111,27 @@ public class DataSetupActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         Ui.paintWindow(this);
+        // The variant is chosen before the layout so the segmented control opens on the tree the
+        // user actually installed; resetting to `full` made a lite tree look 71 files broken.
+        variant = initialVariant();
         setContentView(buildUi());
         Ui.applyInsets(this, findViewById(android.R.id.content));
         // Same single-thread executor as verifyOnly, so the default endpoint is on disk before the
         // first manifest fetch looks at settings.ini.
         worker.execute(this::recordEndpoint);
-        chooseVariant("full");
+        chooseVariant(variant);
+    }
+
+    /** Saved choice first, then the tree that is on disk, then lite (the pack this project ships). */
+    private String initialVariant() {
+        String saved = DataEndpoint.readKey(new File(GTA, "SAMP/settings.ini"), "download", "variant");
+        if ("full".equals(saved) || "lite".equals(saved)) {
+            return saved;
+        }
+        if (new File(GTA, "manifest-lite.json").isFile()) {
+            return "lite";
+        }
+        return new File(GTA, "manifest-full.json").isFile() ? "full" : "lite";
     }
 
     private ScrollView buildUi() {
@@ -134,7 +149,7 @@ public class DataSetupActivity extends AppCompatActivity {
         variantCard.addView(Ui.section(this, getString(R.string.data_section_variant)));
         variantSwitch = Ui.segmented(this,
                 new String[]{getString(R.string.data_variant_full), getString(R.string.data_variant_lite)},
-                0,
+                "lite".equals(variant) ? 1 : 0,
                 index -> chooseVariant(index == 0 ? "full" : "lite"));
         variantCard.addView(variantSwitch, Ui.fill());
         root.addView(variantCard, Ui.fill(0, this));
@@ -273,6 +288,15 @@ public class DataSetupActivity extends AppCompatActivity {
 
     private void chooseVariant(String v) {
         variant = v;
+        // Persist the choice so the next launch opens on the same tree instead of reverting and
+        // reporting a lite install as 71 missing files.
+        worker.execute(() -> {
+            try {
+                DataEndpoint.writeKey(new File(GTA, "SAMP/settings.ini"), "download", "variant", v);
+            } catch (IOException ignored) {
+                // a read-only tree only costs the selection, never the download
+            }
+        });
         refreshSource();
         verifyOnly();
     }

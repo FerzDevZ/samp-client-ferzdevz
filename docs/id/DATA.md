@@ -230,15 +230,19 @@ perkiraan.
 | `GTASAMP10.b`, `gta_sa.set`, `Adjustable.cfg`, `gtasatelem.set`, `CINFO.BIN` | — | save dan setting milik satu perangkat; cache bersama tidak boleh membawa state satu HP | save, keybind dan setting tampilan yang sudah ada hilang |
 
 Yang disimpan per database: `*.etc.*` untuk `samp`, `gta3`, `gta_int`, `mobile`
-dan `txd`; `*.pvr.*` untuk `player` dan `menu`. Ini bukan selera: `game.cpp`
-meminta `DF_PVR` untuk dua database terakhir dan `DF_Default` (ETC di perangkat
-ini) untuk sisanya, lihat tabel di bagian *Database tekstur (`texdb/`)*. Membuang
-encoding yang diminta di dua database itu justru yang membuat tekstur ped dan
-menu lenyap.
+dan `txd`; `player` dan `menu` menyimpan **setiap encoding lengkap yang ada di
+tree** (di sini `pvr`, ditambah `etc` untuk `menu`). Ini bukan selera.
+`CGame::InitialiseRenderWare` meminta `player`/`menu` dengan `DF_PVR` dan sisanya
+dengan `DF_Default`, yang di perangkat ini menjadi ETC; database yang hanya punya
+encoding sebaliknya itulah yang teksturnya lenyap. `.tmb` tanpa `.dat` di
+belakangnya tidak pernah disimpan: justru itu yang membuat probe kehadiran lolos
+lalu load berikutnya fault di `0xee6`.
 
-Jadi setiap database menyimpan satu encoding dan kehilangan saudara-saudaranya,
-termasuk `.tmb`-nya: `.tmb` yang bertahan tanpa `.dat` di belakangnya itulah yang
-membuat probe kehadiran (`game.cpp:741`) lolos lalu load setelahnya gagal.
+Encoding menentukan nama file, jadi penulisan ulang di dalam `libGame` bisa
+mengalahkan tree. `InstallUrezHooks` dulu menulis ulang literal
+`texdb/%s/%s.pvr` menjadi `dxt` tanpa syarat, sehingga meminta `player.dxt.dat`
+pada tree yang berisi `player.pvr.dat`; sekarang ia hanya menulis ulang bila file
+PVR tidak ada dan file DXT ada, dan mencatat cabang mana yang dipakai.
 
 Membangunnya:
 

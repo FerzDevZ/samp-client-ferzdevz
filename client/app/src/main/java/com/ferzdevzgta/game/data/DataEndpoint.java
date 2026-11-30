@@ -328,6 +328,94 @@ public final class DataEndpoint {
         IniFile.atomicWrite(target, sb.toString().getBytes(StandardCharsets.UTF_8));
     }
 
+    /**
+     * Reads one key from one section of an ini file, or null when either the file, the section
+     * or the key is absent. Used for {@code [download] variant} so the Data screen opens on the
+     * tree the user actually installed instead of resetting to the default every launch.
+     */
+    public static String readKey(File ini, String section, String key) {
+        try {
+            if (ini == null || !ini.isFile()) {
+                return null;
+            }
+            List<String> lines = IniFile.read(ini).lines();
+            int at = indexOfSection(lines, section);
+            if (at < 0) {
+                return null;
+            }
+            for (int i = at + 1; i < lines.size(); i++) {
+                String t = lines.get(i).trim();
+                if (t.startsWith("[")) {
+                    break;
+                }
+                int eq = t.indexOf('=');
+                if (eq > 0 && t.substring(0, eq).trim().equalsIgnoreCase(key)) {
+                    String value = t.substring(eq + 1).trim();
+                    return value.isEmpty() ? null : value;
+                }
+            }
+        } catch (IOException ignored) {
+            // an unreadable ini is the same as a missing key here
+        }
+        return null;
+    }
+
+    /** Writes one key into one section, creating either as needed, without touching other lines. */
+    public static void writeKey(File ini, String section, String key, String value) throws IOException {
+        if (ini == null || value == null) {
+            return;
+        }
+        File target = ini.getAbsoluteFile();
+        boolean exists = target.isFile() && target.length() > 0;
+        List<String> lines = new ArrayList<>(exists ? IniFile.read(target).lines() : new ArrayList<>());
+        String newline = exists && hasCrLf(target) ? "\r\n" : "\n";
+        String line = key + "=" + value;
+
+        int at = indexOfSection(lines, section);
+        if (at < 0) {
+            if (!lines.isEmpty() && !lines.get(lines.size() - 1).trim().isEmpty()) {
+                lines.add("");
+            }
+            lines.add("[" + section + "]");
+            lines.add(line);
+        } else {
+            int insertAt = at + 1;
+            boolean replaced = false;
+            for (int i = at + 1; i < lines.size(); i++) {
+                String t = lines.get(i).trim();
+                if (t.startsWith("[")) {
+                    break;
+                }
+                int eq = t.indexOf('=');
+                if (eq > 0 && t.substring(0, eq).trim().equalsIgnoreCase(key)) {
+                    lines.set(i, line);
+                    replaced = true;
+                    break;
+                }
+                if (!t.isEmpty()) {
+                    insertAt = i + 1;
+                }
+            }
+            if (!replaced) {
+                lines.add(insertAt, line);
+            }
+        }
+
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < lines.size(); i++) {
+            out.append(lines.get(i));
+            if (i + 1 < lines.size()) {
+                out.append(newline);
+            }
+        }
+        out.append(newline);
+        File parent = target.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs() && !parent.isDirectory()) {
+            throw new IOException("cannot create " + parent);
+        }
+        IniFile.atomicWrite(target, out.toString().getBytes(StandardCharsets.UTF_8));
+    }
+
     private static int indexOfSection(List<String> lines, String section) {
         String want = "[" + section.toLowerCase(Locale.ROOT) + "]";
         for (int i = 0; i < lines.size(); i++) {

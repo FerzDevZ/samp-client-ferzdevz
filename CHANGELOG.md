@@ -2,6 +2,42 @@
 
 Indonesian version: [CHANGELOG.id.md](CHANGELOG.id.md).
 
+## 0.5.4
+
+The loading-screen crash after downloading data. The guard that was supposed to stop it sat on a
+function this client never runs.
+
+### What was actually happening
+
+- `CGame__InitialiseRenderWare_hook` calls Rockstar's `CGame::InitialiseRenderWare`, and that
+  function loads all eight texture databases itself. The guard added in 0.5.1 lives in `game.cpp`
+  on a different function, so no `TextureDB ... missing` line ever reached the log and the
+  `SIGSEGV 0xee6` in `TextureDatabaseRuntime::SortEntries` stayed.
+
+### Guards
+
+- `TextureDatabaseRuntime::Load` is now hooked by symbol. A database whose file exists in the
+  requested encoding loads exactly as before; one that exists in another encoding is loaded with
+  the matching format; one that exists in no encoding is skipped with
+  `TextureDB <name> missing, skipped` and `Load` returns null, so `SortEntries` never walks an
+  empty entry array. The hook logs `TextureDB guard: Load hook installed` (or `FAILED`) so a
+  silent resolve failure cannot be mistaken for a fix.
+- `InstallUrezHooks` rewrote libGame's stock `texdb/%s/%s.pvr` literals to `dxt` unconditionally.
+  On a tree that ships `player.pvr.dat` that asks for a file nobody has — it is what the phone log
+  shows. The rewrite now happens only when the PVR file is absent and a DXT file is present, and
+  either branch is logged.
+
+### Data screen
+
+- The variant is remembered in `[download] variant` and the screen opens on the tree that is on
+  disk. A lite install is no longer reported as "71 of 327 files missing" and no longer invites a
+  157 MB audio download nobody needs.
+
+### samp-lite
+
+- `player` and `menu` keep every complete encoding the tree carries (here `pvr`, plus `etc` for
+  `menu`) instead of one. 259 files, 714,097,258 B, 26.2% smaller than the full tree.
+
 ## 0.5.3
 
 Large downloads finish. The server can resume, and the screen says what it is doing.

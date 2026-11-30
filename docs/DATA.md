@@ -226,14 +226,19 @@ Every size below was measured on a 922.8 MB tree, not estimated.
 | `GTASAMP10.b`, `gta_sa.set`, `Adjustable.cfg`, `gtasatelem.set`, `CINFO.BIN` | — | per-device saves and settings; a shared cache must not carry one phone's state | existing saves, keybinds and display settings are gone |
 
 Kept per database: `*.etc.*` for `samp`, `gta3`, `gta_int`, `mobile` and `txd`;
-`*.pvr.*` for `player` and `menu`. That is not a preference: `game.cpp` requests
-`DF_PVR` for those last two and `DF_Default` (ETC on this device) for the rest,
-see the table under *Texture databases (`texdb/`)*. Keep the wrong encoding in
-those two and ped and menu textures disappear.
+`player` and `menu` keep **every complete encoding the tree has** (here `pvr`,
+plus `etc` for `menu`). That is not a preference. `CGame::InitialiseRenderWare`
+asks for `player`/`menu` with `DF_PVR` and for the rest with `DF_Default`, which
+resolves to ETC on this hardware, so the database that has only the other
+encoding is the one whose textures disappear. A bare `.tmb` with no `.dat`
+behind it is never kept: it is what makes the presence probe pass and the load
+that follows fault at `0xee6`.
 
-Each database therefore keeps one encoding and loses its siblings, `.tmb`
-included: a surviving `.tmb` with no `.dat` behind it is what makes the presence
-probe (`game.cpp:741`) pass and the load that follows fail.
+Encoding decides the file name, so a rewrite inside `libGame` can defeat the
+tree. `InstallUrezHooks` used to rewrite the stock `texdb/%s/%s.pvr` literals to
+`dxt` unconditionally, which asked for `player.dxt.dat` on a tree that carries
+`player.pvr.dat`; it now rewrites only when the PVR file is absent and a DXT one
+is present, and logs which branch it took.
 
 Build it:
 

@@ -45,36 +45,40 @@ from typing import Iterable, Optional, Sequence
 TARGET_PATH = "/storage/emulated/0/GTA/"
 
 # The engine opens exactly these, in this order (client/.../game/game.cpp:772-778).
-# player and menu are requested as DF_PVR; everything else as DF_Default, which
-# this device resolves to ETC ("using etc" in its log).
+# The DF_* argument in that table is not the argument the running path uses: the
+# loader that actually executes is CGame__InitialiseRenderWare_hook, which calls
+# the Rockstar initialiser and asks DF_Default; InstallUrezHooks then pins the
+# device's own format (dxt on the test handset, which is why its log asks for
+# texdb/player/player.dxt.tmb). So a database whose source ships one encoding
+# only is a crash waiting for a different GPU, not a saving.
 TEXDB_REQUIRED = ("samp", "mobile", "txd", "gta3", "gta_int", "player", "menu")
+
+# Encodings a texture database can be asked for, in report order.
+TEXDB_ALL_ENCODINGS = ("pvr", "etc", "dxt", "unc")
+# The parts that make one encoding usable. A .tmb is the presence probe's answer
+# (game.cpp:741) and SortEntries faults when it names a format with no .dat
+# (game.cpp:734-740), so an encoding ships complete or not at all.
+TEXDB_PARTS = ("dat", "tmb", "toc")
+
+# Databases for which the source ships several encodings and the client can land
+# on any of them (player and menu are reached through the Rockstar initialiser on
+# DF_Default, the same as the rest, despite the DF_PVR in game.cpp:777-778).
+# These keep everything the source has, because the next device picks differently.
+TEXDB_MULTI_ENCODING = ("player", "menu")
 
 
 # --------------------------------------------------------------------------- #
 # The rule table. First match wins; anything unmatched is kept verbatim.
 #
-# Per-encoding policy: DF_Default is resolved by the GPU at runtime, so a
-# database keeps exactly the one encoding this device resolves to and loses the
-# siblings. The .tmb of a dropped encoding is dropped with it on purpose: a
-# surviving .tmb is what makes the presence probe lie (game.cpp:741).
+# Per-encoding policy: one encoding per database, except TEXDB_MULTI_ENCODING
+# which keeps every complete encoding on disk. `etc` wins because that is what
+# this device's GPU resolves; if a database has no `etc`, `dxt` is kept instead,
+# because an ETC-shaped device falls back to DXT rather than to PVR. All of this
+# is computed from the source tree (see texdb_inventory), never from a hardcoded
+# list, so a database that gains or loses an encoding is described by the tree
+# and not by a stale comment. The .tmb of a dropped encoding is dropped with it
+# on purpose: a surviving .tmb is what makes the presence probe lie.
 # --------------------------------------------------------------------------- #
-TEXDB_ENCODINGS = (
-    # (database, encodings kept, why this encoding and not the others)
-    ("samp", ("etc",),
-     "opened as DF_Default (game.cpp:772); this device resolves ETC, so .pvr is 13.9 MiB of dead parallel data"),
-    ("gta3", ("etc",),
-     "opened as DF_Default (game.cpp:775); 185.7 MiB of ETC is what the GPU reads, .unc is the uncompressed master"),
-    ("gta_int", ("etc",),
-     "opened as DF_Default (game.cpp:776); ETC only, .unc is the uncompressed master of the same entries"),
-    ("mobile", ("etc",),
-     "opened as DF_Default (game.cpp:773); ETC only, .unc is its uncompressed master"),
-    ("txd", ("etc",),
-     "opened as DF_Default (game.cpp:774); ETC only, .unc is its uncompressed master"),
-    ("player", ("pvr",),
-     "forced DF_PVR (game.cpp:777); this tree has no other encoding for player"),
-    ("menu", ("pvr",),
-     "forced DF_PVR (game.cpp:778), so menu.etc.* is never opened by the client"),
-)
 
 
 @dataclass(frozen=True)
@@ -118,15 +122,91 @@ class Rule:
         raise AssertionError("rule %s has no matcher" % self.id)
 
 
-def _encoding_rules() -> list:
+def texdb_inventory(entries: Iterable["Entry"]) -> dict:
+    """Scan the staged tree: {database: {encoding: {extensions present}}}.
+
+    Only files named <db>.<encoding>.<dat|tmb|toc> count; the <db>.txt listing
+    is documentation, not a database part.
+    """
+    inv: dict = {}
+    for entry in entries:
+        parts = entry.rel.split("/")
+        if len(parts) != 3 or parts[0] != "texdb":
+            continue
+        database, name = parts[1], parts[2]
+        prefix = database + "."
+        if not name.startswith(prefix):
+            continue
+        rest = name[len(prefix):]
+        if "." not in rest:
+            continue
+        encoding, extension = rest.split(".", 1)
+        if extension not in TEXDB_PARTS:
+            continue
+        inv.setdefault(database, {}).setdefault(encoding, set()).add(extension)
+    return inv
+
+
+def _describe_encoding(database: str, encoding: str, files: set) -> str:
+    return "%s.%s ships only %s" % (database, encoding, "+".join(
+        "." + extension for extension in TEXDB_PARTS if extension in files))
+
+
+def texdb_rules(entries: Iterable["Entry"]) -> list:
+    """Build one drop rule per database from what the tree actually contains."""
+    inv = texdb_inventory(entries)
     out = []
-    for database, kept, reason in TEXDB_ENCODINGS:
+    for database in TEXDB_REQUIRED:
+        present = inv.get(database, {})
+        complete = [encoding for encoding in TEXDB_ALL_ENCODINGS
+                    if set(TEXDB_PARTS) <= present.get(encoding, set())]
+        partial = [encoding for encoding in TEXDB_ALL_ENCODINGS
+                   if encoding in present and encoding not in complete]
+
+        if database in TEXDB_MULTI_ENCODING:
+            kept = complete
+            reason = ("kept in every encoding the source has (%s): the loader that runs asks "
+                      "DF_Default, so the next GPU picks a different one"
+                      % ", ".join(kept) if kept else "nothing complete to keep")
+        elif "etc" in complete:
+            kept = ["etc"]
+            reason = ("opened as DF_Default; ETC is what this GPU resolves, every sibling "
+                      "encoding is dead parallel data")
+        elif "dxt" in complete:
+            kept = ["dxt"]
+            reason = ("no complete etc in the source, so the dxt fallback is kept: an "
+                      "ETC-shaped device resolves dxt rather than faulting on a missing database")
+        elif complete:
+            kept = [complete[0]]
+            reason = "no etc or dxt in the source; keeping %s as the only complete encoding" % kept[0]
+        else:
+            kept = []
+            reason = "no complete encoding in the source; nothing can be dropped safely"
+
+        if partial:
+            reason += "; not kept as encodings: " + ", ".join(
+                _describe_encoding(database, encoding, present[encoding]) for encoding in partial) + \
+                " (an orphan .tmb makes the presence probe pass and SortEntries fault)"
+
+        if not kept:
+            continue                      # keep verbatim; check_layout then reports the gap
         out.append(Rule(
             id="texdb-%s-%s" % (database, "-".join(kept)),
             action="drop",
             texdb=(database, tuple(kept)),
             reason=reason,
         ))
+    return out
+
+
+def profile_rules(name: str, entries: Iterable["Entry"]) -> list:
+    """Splice the per-database texdb rules in where the profile expects them."""
+    out = []
+    for rule in PROFILES[name]:
+        if rule.id == "R-TEXDB":
+            out.extend(texdb_rules(entries))
+        else:
+            out.append(rule)
     return out
 
 
@@ -140,10 +220,11 @@ PROFILES = {
              reason="install-local state the client rewrites on first run (save slot, engine settings, cached content info), not assets"),
         Rule("R-AUDIO", "drop", directory="audio",
              reason="audio is disabled on this device (client logs 'audio disabled', docs/DATA.md) and costs 157.5 MiB"),
-        Rule("R-TEXDB-UNC-DXT", "drop",
-             pattern=r"texdb/[^/]+/[^/]+\.(?:unc|dxt)\.(?:dat|tmb|toc)",
-             reason="UNC/DXT are never selected on this device; the .tmb goes too, a stray .tmb makes the presence probe pass with no .dat"),
-        *_encoding_rules(),
+        # Placeholder: profile_rules() replaces this with one texdb-<db>-<enc...>
+        # rule per database, computed from what the staged tree contains. It has a
+        # matcher that can never fire so the table stays total.
+        Rule("R-TEXDB", "drop", pattern=r"(?!)",
+             reason="placeholder, replaced at plan time by the per-database encoding rules"),
         # --- what is pinned, so the drop rules above can never widen -------
         Rule("R-IMG", "keep", pattern=r".*\.img",
              reason="model/texture archives the engine opens directly (gta3, gta_int, samp, player, SAMPCOL, anim)"),
@@ -382,11 +463,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         print("FAIL: --out must be outside --src", file=sys.stderr)
         return 2
 
-    rules = list(PROFILES[args.profile])
     entries = walk_source(src)
     if not entries:
         print("FAIL: staged tree is empty, wrong --src?", file=sys.stderr)
         return 1
+    # The texdb rules depend on what encodings the tree actually ships.
+    rules = profile_rules(args.profile, entries)
     decide(entries, rules)
 
     kept = [e for e in entries if e.rule.action == "keep"]

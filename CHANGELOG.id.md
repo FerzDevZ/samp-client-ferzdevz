@@ -2,6 +2,42 @@
 
 Versi Inggris: [CHANGELOG.md](CHANGELOG.md).
 
+## 0.5.4
+
+Crash di layar loading setelah data diunduh. Guard yang seharusnya mencegahnya dipasang pada
+fungsi yang tidak pernah dijalankan klien ini.
+
+### Yang sebenarnya terjadi
+
+- `CGame__InitialiseRenderWare_hook` memanggil `CGame::InitialiseRenderWare` milik Rockstar, dan
+  fungsi itu memuat sendiri kedelapan database tekstur. Guard dari 0.5.1 ada di `game.cpp` pada
+  fungsi yang berbeda, jadi tidak ada satu pun baris `TextureDB ... missing` di log dan
+  `SIGSEGV 0xee6` di `TextureDatabaseRuntime::SortEntries` tetap terjadi.
+
+### Guard
+
+- `TextureDatabaseRuntime::Load` sekarang dihook lewat simbol. Database yang filenya ada dalam
+  encoding yang diminta dimuat persis seperti sebelumnya; yang ada dalam encoding lain dimuat
+  dengan format yang cocok; yang tidak ada dalam encoding apa pun dilewati dengan
+  `TextureDB <name> missing, skipped` dan `Load` mengembalikan null, sehingga `SortEntries` tidak
+  pernah berjalan di atas entry array kosong. Hook mencatat `TextureDB guard: Load hook installed`
+  (atau `FAILED`) supaya kegagalan resolve simbol tidak dikira perbaikan.
+- `InstallUrezHooks` menulis ulang literal bawaan `texdb/%s/%s.pvr` di libGame menjadi `dxt` tanpa
+  syarat. Pada tree yang membawa `player.pvr.dat` itu meminta file yang tidak ada — inilah yang
+  terlihat di log HP. Sekarang penulisan ulang hanya terjadi bila file PVR tidak ada dan file DXT
+  ada, dan kedua cabang dicatat di log.
+
+### Layar Data
+
+- Varian diingat di `[download] variant` dan layar dibuka pada tree yang ada di disk. Instalasi
+  lite tidak lagi dilaporkan "71 dari 327 file perlu diunduh ulang" dan tidak lagi mengundang
+  unduhan audio 157 MB yang tidak dipakai.
+
+### samp-lite
+
+- `player` dan `menu` menyimpan setiap encoding lengkap yang ada di tree (di sini `pvr`, ditambah
+  `etc` untuk `menu`), bukan satu saja. 259 file, 714.097.258 B, 26,2% lebih kecil dari tree penuh.
+
 ## 0.5.3
 
 Unduhan besar akhirnya selesai. Server bisa melanjutkan, dan layar menjelaskan apa yang terjadi.
