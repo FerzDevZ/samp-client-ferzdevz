@@ -16,9 +16,9 @@ Everything below was executed on this machine, not assumed.
 
 | Item | State |
 |---|---|
-| `libsamp.so` arm64-v8a from source | **yes**, 3.5 MB, 0 warnings |
-| Debug APK | **yes**, 38 MB, `com.ferzdevzgta.game`, label `SA-MP FerzDevZ`, versionName `0.5.0` |
-| Clean rebuild, no cache | **yes**, 2m08s, 0 warnings |
+| `libsamp.so` arm64-v8a from source | **yes**, 33 MB debug, 85 diagnostics on an incremental build against a budget of 475 |
+| Debug APK | **yes**, 35 MB, `com.ferzdevzgta.game`, label `SA-MP FerzDevZ`, versionName `0.5.4` |
+| Clean rebuild, no cache | **yes**, 2m08s, diagnostics counted against `client/warn-baseline.txt` instead of hidden |
 | Telemetry | **removed**, Firebase, AppLovin, Splunk; APK 43 MB → 37 MB |
 | `libsamp.so` builds without Rockstar binary | **yes**, 10s, that is what CI runs |
 | Game data | **not in this repo**, the app downloads it from your own host, see [docs/DATA.md](docs/DATA.md) |
@@ -69,7 +69,7 @@ Full flow, measured timings and the four refusal cases: [docs/PATCHER.md](docs/P
 If you want to compile without any game file at all:
 
 ```bash
-bin/android-build.sh native     # libsamp.so only, 3.5 MB, that is what CI runs
+bin/android-build.sh native     # libsamp.so only, 33 MB debug, that is what CI runs
 ```
 
 ## What each command proves

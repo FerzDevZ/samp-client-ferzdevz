@@ -16,9 +16,9 @@ Semua baris di bawah dijalankan di mesin ini, bukan diasumsikan.
 
 | Item | Kondisi |
 |---|---|
-| `libsamp.so` arm64-v8a dari source | **ya**, 3,5 MB, 0 warning |
-| APK debug | **ya**, 38 MB, `com.ferzdevzgta.game`, label `SA-MP FerzDevZ`, versionName `0.5.0` |
-| Rebuild bersih tanpa cache | **ya**, 2m08s, 0 warning |
+| `libsamp.so` arm64-v8a dari source | **ya**, 33 MB debug, 85 diagnostik pada build inkremental dengan budget 475 |
+| APK debug | **ya**, 35 MB, `com.ferzdevzgta.game`, label `SA-MP FerzDevZ`, versionName `0.5.4` |
+| Rebuild bersih tanpa cache | **ya**, 2m08s, diagnostik dihitung terhadap `client/warn-baseline.txt`, bukan disembunyikan |
 | Telemetri | **dihapus**, Firebase, AppLovin, Splunk; APK 43 MB → 37 MB |
 | `libsamp.so` terbangun tanpa binary Rockstar | **ya**, 10s, inilah yang dijalankan CI |
 | Data game | **tidak ada di repo ini**, aplikasi mengunduhnya dari hostmu sendiri, lihat [docs/id/DATA.md](docs/id/DATA.md) |
